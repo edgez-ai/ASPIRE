@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LWM2M xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="LWM2M.xsd">
+  <Object ObjectType="MODefinition">
+    <Name>PushT recorded motion</Name>
+    <Description1>Local replay prototype. Provisional object identifier.</Description1>
+    <ObjectID>32771</ObjectID>
+    <ObjectURN>urn:oma:lwm2m:x:32771</ObjectURN>
+    <MultipleInstances>Single</MultipleInstances>
+    <Mandatory>Optional</Mandatory>
+    <Resources>
+      <Item ID="0">
+        <Name>Observed planar position</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Multiple</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>Float</Type>
+        <RangeEnumeration/>
+        <Units/>
+        <Description>observation.state; instances 0 and 1 are x and y in native dataset coordinates.</Description>
+      </Item>
+      <Item ID="1">
+        <Name>Demonstrated planar action</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Multiple</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>Float</Type>
+        <RangeEnumeration/>
+        <Units/>
+        <Description>Recorded action; instances 0 and 1 are x and y in native dataset coordinates.</Description>
+      </Item>
+      <Item ID="2">
+        <Name>Frame index</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>Integer</Type>
+        <RangeEnumeration/>
+        <Units/>
+        <Description>Zero-based frame in the selected episode.</Description>
+      </Item>
+      <Item ID="3">
+        <Name>Sample timestamp</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>Float</Type>
+        <RangeEnumeration/>
+        <Units/>
+        <Description>Seconds from the beginning of the episode.</Description>
+      </Item>
+      <Item ID="4">
+        <Name>Advance replay</Name>
+        <Operations>E</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type/>
+        <RangeEnumeration/>
+        <Units/>
+        <Description>Advance the shared replay cursor by one recorded sample.</Description>
+      </Item>
+    </Resources>
+    <Description2/>
+  </Object>
+</LWM2M>

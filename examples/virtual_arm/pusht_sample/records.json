@@ -1,0 +1,203 @@
+{
+  "revision": "7628202a2180972f291ba1bc6723834921e72c19",
+  "rows": [
+    {
+      "observation.state": [
+        222.0,
+        97.0
+      ],
+      "action": [
+        233.0,
+        71.0
+      ],
+      "episode_index": 0,
+      "frame_index": 0,
+      "timestamp": 0.0,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 0,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        225.2523956298828,
+        89.31253051757812
+      ],
+      "action": [
+        229.0,
+        83.0
+      ],
+      "episode_index": 0,
+      "frame_index": 1,
+      "timestamp": 0.10000000149011612,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 1,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        227.5923309326172,
+        84.53437805175781
+      ],
+      "action": [
+        229.0,
+        86.0
+      ],
+      "episode_index": 0,
+      "frame_index": 2,
+      "timestamp": 0.20000000298023224,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 2,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        228.420166015625,
+        84.27986145019531
+      ],
+      "action": [
+        230.0,
+        86.0
+      ],
+      "episode_index": 0,
+      "frame_index": 3,
+      "timestamp": 0.30000001192092896,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 3,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        229.04222106933594,
+        84.95709991455078
+      ],
+      "action": [
+        239.0,
+        89.0
+      ],
+      "episode_index": 0,
+      "frame_index": 4,
+      "timestamp": 0.4000000059604645,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 4,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        232.16236877441406,
+        86.34400177001953
+      ],
+      "action": [
+        251.0,
+        95.0
+      ],
+      "episode_index": 0,
+      "frame_index": 5,
+      "timestamp": 0.5,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 5,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        238.84613037109375,
+        89.35484313964844
+      ],
+      "action": [
+        263.0,
+        102.0
+      ],
+      "episode_index": 0,
+      "frame_index": 6,
+      "timestamp": 0.6000000238418579,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 6,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        248.09005737304688,
+        94.0600814819336
+      ],
+      "action": [
+        273.0,
+        108.0
+      ],
+      "episode_index": 0,
+      "frame_index": 7,
+      "timestamp": 0.699999988079071,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 7,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        258.14642333984375,
+        99.59150695800781
+      ],
+      "action": [
+        283.0,
+        116.0
+      ],
+      "episode_index": 0,
+      "frame_index": 8,
+      "timestamp": 0.800000011920929,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 8,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        268.2669372558594,
+        105.99491882324219
+      ],
+      "action": [
+        294.0,
+        127.0
+      ],
+      "episode_index": 0,
+      "frame_index": 9,
+      "timestamp": 0.8999999761581421,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 9,
+      "task_index": 0
+    },
+    {
+      "observation.state": [
+        278.6406555175781,
+        114.0329360961914
+      ],
+      "action": [
+        302.0,
+        137.0
+      ],
+      "episode_index": 0,
+      "frame_index": 10,
+      "timestamp": 1.0,
+      "next.reward": 0.19029748439788818,
+      "next.done": false,
+      "next.success": false,
+      "index": 10,
+      "task_index": 0
+    }
+  ]
+}

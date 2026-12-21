@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LWM2M xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="LWM2M.xsd">
+  <Object ObjectType="MODefinition">
+    <Name>PushT recorded camera</Name>
+    <Description1>Local replay prototype. Provisional object identifier.</Description1>
+    <ObjectID>32772</ObjectID>
+    <ObjectURN>urn:oma:lwm2m:x:32772</ObjectURN>
+    <MultipleInstances>Single</MultipleInstances>
+    <Mandatory>Optional</Mandatory>
+    <Resources>
+      <Item ID="0">
+        <Name>Camera frame</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>Opaque</Type>
+        <RangeEnumeration/>
+        <Units/>
+        <Description>PNG of the current decoded video frame at source resolution.</Description>
+      </Item>
+      <Item ID="1">
+        <Name>Frame index</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>Integer</Type>
+        <RangeEnumeration/>
+        <Units/>
+        <Description>Same frame index as the recorded motion object.</Description>
+      </Item>
+    </Resources>
+    <Description2/>
+  </Object>
+</LWM2M>
