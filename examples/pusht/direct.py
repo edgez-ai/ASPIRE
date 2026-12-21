@@ -21,13 +21,16 @@ from cap_harness.registry import ToolRegistry
 from cap_harness.runtime import ProgramExecutor
 
 
-def ask(prompt, fields, image=None):
+DEFAULT_MODEL = "gpt-6-luna"
+
+
+def ask(prompt, fields, image=None, *, model=DEFAULT_MODEL):
     content = [{"type": "input_text", "text": prompt}]
     if image is not None:
         data = base64.b64encode(image).decode()
         content.append({"type": "input_image", "image_url": "data:image/png;base64," + data})
     schema = dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
-    payload = dict(model="gpt-6-luna", store=False, reasoning={"effort": "none"},
+    payload = dict(model=model, store=False, reasoning={"effort": "none"},
                    input=[dict(role="user", content=content)], max_output_tokens=320,
                    text={"format":dict(type="json_schema", name="pusht", strict=True, schema=schema)})
     request = Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
@@ -41,12 +44,40 @@ def ask(prompt, fields, image=None):
     return json.loads(raw)
 
 
-def run(seed, limit, out):
+def bounded_target(prompt, frame, space, step, out, *, model=DEFAULT_MODEL):
+    fields = {name: {"type": "number", "minimum": float(lo), "maximum": float(hi)}
+              for name, lo, hi in zip(("x", "y"), space.low, space.high)}
+    for attempt in (1, 2):
+        result = ask(prompt, fields, frame, model=model)
+        if isinstance(result, dict) and set(result) == set(fields) and all(
+            type(result[k]) in (int, float) and fields[k]["minimum"] <= result[k] <= fields[k]["maximum"]
+            for k in fields
+        ):
+            return [result["x"], result["y"]]
+        with (out / "rejected.jsonl").open("a", encoding="utf-8") as writer:
+            writer.write(json.dumps(dict(step=step, attempt=attempt, proposal=result)) + "\n")
+        prompt += (" The previous proposal " + json.dumps(result) + " was rejected: each coordinate "
+                   "must be a finite number within [0,512]. No action was executed. Select again.")
+    raise ValueError(f"Two invalid proposals for step {step}; stopping the experiment")
+
+
+def goal_error(state, goal):
+    xy = np.asarray(state[2:4]) - goal[:2]
+    angle = (goal[2] - state[4] + np.pi) % (2 * np.pi) - np.pi
+    return dict(distance=float(np.linalg.norm(xy)), signed_angle_rad=float(angle))
+
+
+def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAULT_MODEL,
+        learn_from_review=False, prior_lesson=None):
     out.mkdir(parents=True, exist_ok=False)
     env = gym.make("gym_pusht/PushT-v0", obs_type="state", render_mode="rgb_array", max_episode_steps=limit)
     try:
         state, _ = env.reset(seed=seed)
         initial = float(env.unwrapped._get_coverage()) * 100
+        reset_pose = state.tolist()
+        goal = np.asarray(env.unwrapped.goal_pose)
+        if expected_initial is not None and not np.array_equal(reset_pose, expected_initial):
+            raise RuntimeError("Paired episodes reset to different states")
         coverage = initial
         rows = []
         ended = reached = False
@@ -68,8 +99,22 @@ def run(seed, limit, out):
                       "Reposition to a different contact side if repeated pushes fail. "
                       "Feedback contains coverage in percent. " +
                       json.dumps(dict(current=state.tolist(), coverage=coverage, recent=rows[-5:])))
-            result = ask(prompt, {"x":{"type":"number"},"y":{"type":"number"}}, frame)
-            return [result["x"], result["y"]]
+            if geometry:
+                recent = []
+                for row in rows[-5:]:
+                    before = goal_error(row["before"], goal)
+                    after = goal_error(row["after"], goal)
+                    recent.append(dict(step=row["step"],
+                                       distance_change=after["distance"] - before["distance"],
+                                       absolute_angle_error_change=abs(after["signed_angle_rad"]) -
+                                                                   abs(before["signed_angle_rad"])))
+                prompt += (" Additional geometry: distance is in world units, signed angle is "
+                           "goal minus block wrapped to [-pi,pi). Negative changes mean smaller errors. " +
+                           json.dumps(dict(current_error=goal_error(state, goal), recent_changes=recent)))
+            if prior_lesson is not None:
+                prompt += (" Previous episode's candidate correction: " + json.dumps(prior_lesson) +
+                           ". Apply it when its trigger matches the current observation and recent history.")
+            return bounded_target(prompt, frame, env.action_space, len(rows) + 1, out, model=model)
 
         @registry.register(name="step", layer="control", capability="push", public=True)
         def move(action):
@@ -80,6 +125,9 @@ def run(seed, limit, out):
             previous = state
             state, _, reached, truncated, info = env.step(command)
             coverage = 100 * float(info["coverage"])
+            if (not np.isfinite(state).all() or not 0 <= coverage <= 100.000001 or
+                    bool(reached) != (info["coverage"] > env.unwrapped.success_threshold)):
+                raise RuntimeError("Simulator state, coverage or success flag inconsistent")
             ended = bool(reached or truncated)
             row = dict(step=len(rows)+1, before=previous.tolist(), action=command.tolist(),
                        after=state.tolist(), coverage=coverage)
@@ -90,7 +138,9 @@ def run(seed, limit, out):
 
         source = (Path(__file__).with_name("push_policy.py")).read_text(encoding="utf-8-sig")
         execution = ProgramExecutor(registry).execute_program(source.replace("STEP_BUDGET", str(limit)))
-        summary = dict(seed=seed, model="gpt-6-luna", max_steps=limit, steps=len(rows),
+        if execution.ok and (not ended or len(execution.calls) != 3 * len(rows)):
+            raise RuntimeError("Policy ended without a terminal state or expected tool calls")
+        summary = dict(seed=seed, initial_state=reset_pose, variant="geometry" if geometry else "baseline", model=model, max_steps=limit, steps=len(rows),
                        program_ok=execution.ok, task_success=bool(reached), initial_pct=initial,
                        final_pct=coverage, peak_pct=max([initial]+[r["coverage"] for r in rows]),
                        net_progress_pp=coverage-initial, tool_calls=len(execution.calls))
@@ -104,9 +154,29 @@ def run(seed, limit, out):
                                 "Explain net progress and regression in one short sentence. " +
                                 json.dumps(dict(summary=summary, series=[r["coverage"] for r in rows])),
                                 {"label":{"type":"string","enum":["positive","negative","uncertain"]},
-                                 "reason":{"type":"string"}})
+                                 "reason":{"type":"string"}}, model=model)
+        if learn_from_review:
+            # Compact full trajectory: credit assignment needs actual actions and pose changes.
+            evidence = [[r["step"], r["before"], r["action"], r["after"], round(r["coverage"], 3)]
+                        for r in rows]
+            lesson = ask("Revise one actionable policy instruction for the next PushT episode. "
+                         "Review the previous instruction and executed trajectory. Return an observable "
+                         "trigger, a change to the next action, an expected measurable effect, and an "
+                         "inclusive evidence range. Treat causal interpretations as hypotheses. " +
+                         json.dumps(dict(previous=prior_lesson, assessment=summary["review"],
+                                         columns=["step","before","action","after","coverage_pct"],
+                                         evidence=evidence)),
+                         dict(trigger={"type":"string"}, action_change={"type":"string"},
+                              expected_effect={"type":"string"},
+                              first_step={"type":"integer","minimum":1,"maximum":len(rows)},
+                              last_step={"type":"integer","minimum":1,"maximum":len(rows)}), model=model)
+            if (not 1 <= lesson["first_step"] <= lesson["last_step"] <= len(rows) or
+                    not all(lesson[k].strip() for k in ("trigger","action_change","expected_effect"))):
+                raise ValueError("Invalid review correction; stop before changing the next policy")
+            summary.update(applied_lesson=prior_lesson, next_lesson=dict(source_seed=seed, **lesson))
         path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(path, json.dumps(summary), flush=True)
+        return summary
     finally:
         env.close()
 
@@ -116,7 +186,9 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=10000001)
     parser.add_argument("--max-steps", type=int, default=100)
     parser.add_argument("--out", type=Path, default=Path("outputs/pusht") / datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    parser.add_argument("--geometry", action="store_true")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
     args = parser.parse_args()
     if args.max_steps < 1 or not os.getenv("OPENAI_API_KEY"):
         parser.error("A positive step budget and OPENAI_API_KEY are required")
-    run(args.seed, args.max_steps, args.out)
+    run(args.seed, args.max_steps, args.out, geometry=args.geometry, model=args.model)
