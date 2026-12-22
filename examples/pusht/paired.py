@@ -13,12 +13,23 @@ def main():
     parser.add_argument("--geometry-only", action="store_true", help="run ten geometry episodes without baselines")
     parser.add_argument("--out", type=Path, help="directory; reuse completed episodes after an interruption")
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--memory", type=Path, help="Chroma experience directory for geometry episodes")
+    parser.add_argument("--min-weight", type=float, default=.25)
+    parser.add_argument("--max-distance", type=float, default=2.5)
     parser.add_argument("--learn-from-review", action="store_true",
                         help="carry a trajectory-grounded correction between geometry episodes")
     parser.add_argument("--last-lesson-only", action="store_true", help="reproduce single-lesson control")
     parser.add_argument("--continue-from", type=Path, help="inherit a completed cumulative geometry campaign into a separate output directory")
     parser.add_argument("--extra-episodes", type=int, help="number of fresh seeds after the parent campaign")
     args = parser.parse_args()
+    memory = None
+    if args.memory:
+        if not args.geometry_only:
+            parser.error("--memory requires --geometry-only")
+        from experience_memory import ExperienceMemory
+        memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=args.max_distance)
+        memory.initialize_weights()
+        args.learn_from_review = True
     cumulative = args.learn_from_review and not args.last_lesson_only
     history = []
     if args.learn_from_review and not args.geometry_only:
@@ -56,13 +67,18 @@ def main():
                         and (result.get("prior_lessons") == history if cumulative else
                              ("prior_lessons" not in result and result.get("applied_lesson") == lesson))
                         and result["model"] == args.model
+                        and result.get("memory") == (str(memory.path.resolve()) if memory else None)
+                        and (not memory or result.get("memory_filter") == dict(
+                            min_weight=memory.min_weight, max_distance=memory.max_distance))
                         and result.get("reasoning_effort", default_effort(args.model)) == reasoning_effort(args.model)
                         and (initial is None or initial == result["initial_state"])):
                     raise RuntimeError(f"Incompatible or incomplete saved run: {report}")
+                if memory:
+                    memory.remember(folder, result)
             else:
                 result = run(seed, 100, folder, geometry=geometry, expected_initial=initial, model=args.model,
                              learn_from_review=args.learn_from_review, prior_lesson=None if cumulative else lesson,
-                             lesson_history=history if cumulative else None)
+                             lesson_history=history if cumulative else None, memory=memory)
             initial = result["initial_state"]
             result["partition"] = "development" if pair == 0 else "held_out"
             if args.learn_from_review:

@@ -56,20 +56,27 @@ def ask(prompt, fields, image=None, *, model=DEFAULT_MODEL):
     return json.loads(raw)
 
 
-def bounded_target(prompt, frame, space, step, out, *, model=DEFAULT_MODEL):
+def bounded_target(prompt, frame, space, step, out, *, model=DEFAULT_MODEL, offered=()):
     fields = {name: {"type": "number", "minimum": float(lo), "maximum": float(hi)}
               for name, lo, hi in zip(("x", "y"), space.low, space.high)}
+    if offered:
+        fields["adopted"] = {"type": "array", "items": {"type": "string", "enum": list(offered)}}
+        prompt += (" Return adopted as the IDs of cases you actually used to select this target, "
+                   "including a caution you acted on. Return [] if none applied.")
     for attempt in (1, 2):
         result = ask(prompt, fields, frame, model=model)
         if isinstance(result, dict) and set(result) == set(fields) and all(
             type(result[k]) in (int, float) and fields[k]["minimum"] <= result[k] <= fields[k]["maximum"]
-            for k in fields
+            for k in ("x", "y")
         ):
-            return [result["x"], result["y"]]
+            adopted = result.get("adopted", [])
+            if isinstance(adopted, list) and all(i in offered for i in adopted) and len(set(adopted)) == len(adopted):
+                return [result["x"], result["y"]], adopted
         with (out / "rejected.jsonl").open("a", encoding="utf-8") as writer:
             writer.write(json.dumps(dict(step=step, attempt=attempt, proposal=result)) + "\n")
         prompt += (" The previous proposal " + json.dumps(result) + " was rejected: each coordinate "
-                   "must be a finite number within [0,512]. No action was executed. Select again.")
+                   "must be a finite number within [0,512]; adopted IDs must be unique and offered. "
+                   "No action was executed. Select again.")
     raise ValueError(f"Two invalid proposals for step {step}; stopping the experiment")
 
 
@@ -80,7 +87,8 @@ def goal_error(state, goal):
 
 
 def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAULT_MODEL,
-        learn_from_review=False, prior_lesson=None, lesson_history=None):
+        learn_from_review=False, prior_lesson=None, lesson_history=None,
+        memory=None):
     out.mkdir(parents=True, exist_ok=False)
     env = gym.make("gym_pusht/PushT-v0", obs_type="state", render_mode="rgb_array", max_episode_steps=limit)
     try:
@@ -93,6 +101,9 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         coverage = initial
         groups = catalog(lesson_history or [])
         presented = []
+        recalled = []
+        adopted = []
+        used_advice = {}
         rows = []
         ended = reached = False
         registry = ToolRegistry(shared_public_names={"get_observation", "choose_target", "step"})
@@ -125,7 +136,7 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                 prompt += (" Additional geometry: distance is in world units, signed angle is "
                            "goal minus block wrapped to [-pi,pi). Negative changes mean smaller errors. " +
                            json.dumps(dict(current_error=goal_error(state, goal), recent_changes=recent)))
-            if lesson_history is not None:
+            if lesson_history is not None and memory is None:
                 matched = candidates(groups, coverage, rows[-2:], initial)
                 presented[:] = [e["seed"] for g in matched for e in g["evidence"]]
                 if matched:
@@ -134,10 +145,23 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                                "thresholds against these measured coverage percentages (step 0 onward). "
                                "Use only applicable advice. Conflicting alternatives are unverified. " +
                                json.dumps(dict(coverage_history=levels, corrections=matched)))
-            if prior_lesson is not None:
+            if prior_lesson is not None and memory is None:
                 prompt += (" Previous episode's candidate correction: " + json.dumps(prior_lesson) +
                            ". Apply it when its trigger matches the current observation and recent history.")
-            return bounded_target(prompt, frame, env.action_space, len(rows) + 1, out, model=model)
+            if memory is not None:
+                recalled[:] = memory.recall(state, coverage, rows, initial, seed)
+                if recalled:
+                    prompt += (" Similar historical PushT situations and observed outcomes follow. "
+                               "Compare contact side and recent motion before adapting a maneuver. "
+                               "Coverage losses are counterexamples. Historical targets are in the "
+                               "recorded scene's coordinates. " + json.dumps(recalled))
+            target, selected = bounded_target(prompt, frame, env.action_space, len(rows) + 1,
+                                              out, model=model, offered=[h["id"] for h in recalled])
+            adopted[:] = selected
+            for h in recalled:
+                if h["id"] in adopted:
+                    used_advice[h["id"]] = h
+            return target
 
         @registry.register(name="step", layer="control", capability="push", public=True)
         def move(action):
@@ -156,6 +180,10 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                        after=state.tolist(), coverage=coverage)
             if lesson_history is not None:
                 row["suggested_sources"] = list(presented)
+            if memory is not None:
+                row["recalled"] = [dict(id=h["id"], distance=h["distance"], weight=h["weight"]) for h in recalled]
+                row["adopted"] = adopted.copy()
+                row["change_pp"] = coverage - (rows[-1]["coverage"] if rows else initial)
             rows.append(row)
             with (out / "trajectory.jsonl").open("a", encoding="utf-8") as writer:
                 writer.write(json.dumps(row) + "\n")
@@ -171,6 +199,9 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                        net_progress_pp=coverage-initial, tool_calls=len(execution.calls))
         if not execution.ok:
             summary["error"] = execution.error.message
+        if memory is not None:
+            summary["memory"] = str(memory.path.resolve())
+            summary["memory_filter"] = dict(min_weight=memory.min_weight, max_distance=memory.max_distance)
         path = out / "report.json"
         path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         if not execution.ok:
@@ -184,6 +215,11 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
             # Compact full trajectory: credit assignment needs actual actions and pose changes.
             evidence = [[r["step"], r["before"], r["action"], r["after"], round(r["coverage"], 3)]
                         for r in rows]
+            columns = ["step","before","action","after","coverage_pct"]
+            if memory is not None:
+                columns.extend(["offered_ids", "self_reported_adopted_ids", "measured_change_pp"])
+                for entry, row in zip(evidence, rows):
+                    entry.extend([[hit["id"] for hit in row["recalled"]], row["adopted"], row["change_pp"]])
             family_field = {}
             guidance = ""
             if lesson_history is not None:
@@ -191,12 +227,27 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                 guidance = (" Earlier instructions remain in the library. Classify the new instruction "
                             "as zero_overlap for zero-only triggers, losing_overlap for drops on the latest "
                             "step, or other for different or compound triggers. ")
+            if used_advice:
+                family_field["weight_reviews"] = {"type":"array", "items":{
+                    "type":"object", "additionalProperties":False,
+                    "properties":{"id":{"type":"string","enum":list(used_advice)},
+                                  "adopted_step":{"type":"integer","minimum":1,"maximum":len(rows)},
+                                  "observed_step":{"type":"integer","minimum":1,"maximum":len(rows)},
+                                  "verdict":{"type":"string","enum":["supported","contradicted","uncertain"]},
+                                  "basis":{"type":"string"}},
+                    "required":["id","adopted_step","observed_step","verdict","basis"]}}
+                guidance += (" Assess adopted cases once each when there is evidence. Cite their adoption "
+                             "step, a subsequent or same-step measured outcome and a brief factual basis. "
+                             "Assess whether following the advice produced its expected effect, including "
+                             "avoiding a warned-against outcome. Use uncertain for ambiguous attribution. "
+                             "Omit cases with insufficient evidence or return an empty array. ")
             lesson = ask("Propose one actionable policy instruction for the next PushT episode. " + guidance +
                          "Review the previous instruction and executed trajectory. Return an observable "
                          "trigger, a change to the next action, an expected measurable effect, and an "
                          "inclusive evidence range. Treat causal interpretations as hypotheses. " +
-                         json.dumps(dict(previous=groups if lesson_history is not None else prior_lesson, assessment=summary["review"],
-                                         columns=["step","before","action","after","coverage_pct"],
+                         json.dumps(dict(previous=(list(used_advice.values()) if memory is not None else
+                                                   groups if lesson_history is not None else prior_lesson), assessment=summary["review"],
+                                         columns=columns,
                                          evidence=evidence)),
                          dict(trigger={"type":"string"}, action_change={"type":"string"},
                               expected_effect={"type":"string"},
@@ -205,6 +256,9 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
             if (not 1 <= lesson["first_step"] <= lesson["last_step"] <= len(rows) or
                     not all(lesson[k].strip() for k in ("trigger","action_change","expected_effect"))):
                 raise ValueError("Invalid review correction; stop before changing the next policy")
+            if memory is not None:
+                summary["weight_reviews"] = lesson.pop("weight_reviews", [])
+                memory.validate_reviews(rows, summary["weight_reviews"])
             summary["next_lesson"] = dict(source_seed=seed, **lesson)
             if lesson_history is None:
                 summary["applied_lesson"] = prior_lesson
@@ -212,6 +266,8 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                 summary["prior_lessons"] = list(lesson_history)
         path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(path, json.dumps(summary), flush=True)
+        if memory is not None:
+            memory.remember(out, summary)
         return summary
     finally:
         env.close()
@@ -224,7 +280,16 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, default=Path("outputs/pusht") / datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     parser.add_argument("--geometry", action="store_true")
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--memory", type=Path, help="persistent Chroma experience directory")
+    parser.add_argument("--min-weight", type=float, default=.25)
+    parser.add_argument("--max-distance", type=float, default=2.5)
     args = parser.parse_args()
     if args.max_steps < 1 or not os.getenv("OPENAI_API_KEY"):
         parser.error("A positive step budget and OPENAI_API_KEY are required")
-    run(args.seed, args.max_steps, args.out, geometry=args.geometry, model=args.model)
+    memory = None
+    if args.memory:
+        from experience_memory import ExperienceMemory
+        memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=args.max_distance)
+        memory.initialize_weights()
+    run(args.seed, args.max_steps, args.out, geometry=args.geometry, model=args.model, memory=memory,
+        learn_from_review=memory is not None)
