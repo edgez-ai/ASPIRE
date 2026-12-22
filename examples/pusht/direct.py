@@ -19,9 +19,18 @@ import numpy as np
 
 from cap_harness.registry import ToolRegistry
 from cap_harness.runtime import ProgramExecutor
+from lesson_library import FAMILIES, catalog, candidates
 
 
 DEFAULT_MODEL = "gpt-6-luna"
+
+
+def default_effort(model):
+    return "low" if model == "gpt-6.2-sol" else "none"
+
+
+def reasoning_effort(model):
+    return os.environ.get("PUSHT_REASONING_EFFORT") or default_effort(model)
 
 
 def ask(prompt, fields, image=None, *, model=DEFAULT_MODEL):
@@ -30,13 +39,16 @@ def ask(prompt, fields, image=None, *, model=DEFAULT_MODEL):
         data = base64.b64encode(image).decode()
         content.append({"type": "input_image", "image_url": "data:image/png;base64," + data})
     schema = dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
-    payload = dict(model=model, store=False, reasoning={"effort": "none"},
-                   input=[dict(role="user", content=content)], max_output_tokens=320,
+    effort = reasoning_effort(model)
+    payload = dict(model=model, store=False, reasoning={"effort": effort},
+                   input=[dict(role="user", content=content)], max_output_tokens={"none": 320, "low": 2048, "medium": 4096}[effort],
                    text={"format":dict(type="json_schema", name="pusht", strict=True, schema=schema)})
     request = Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
                       headers={"Content-Type":"application/json","Authorization":"Bearer " + os.environ["OPENAI_API_KEY"]})
     with urlopen(request, timeout=120) as response:
         result = json.load(response)
+    if result.get("reasoning", {}).get("effort") != effort and os.getenv("PUSHT_REASONING_EFFORT"):
+        raise RuntimeError(f"API did not confirm requested reasoning effort {effort!r}")
     if result["status"] != "completed":
         raise RuntimeError("Incomplete OpenAI response")
     raw = "".join(p["text"] for item in result["output"] if item["type"]=="message"
@@ -68,7 +80,7 @@ def goal_error(state, goal):
 
 
 def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAULT_MODEL,
-        learn_from_review=False, prior_lesson=None):
+        learn_from_review=False, prior_lesson=None, lesson_history=None):
     out.mkdir(parents=True, exist_ok=False)
     env = gym.make("gym_pusht/PushT-v0", obs_type="state", render_mode="rgb_array", max_episode_steps=limit)
     try:
@@ -79,6 +91,8 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         if expected_initial is not None and not np.array_equal(reset_pose, expected_initial):
             raise RuntimeError("Paired episodes reset to different states")
         coverage = initial
+        groups = catalog(lesson_history or [])
+        presented = []
         rows = []
         ended = reached = False
         registry = ToolRegistry(shared_public_names={"get_observation", "choose_target", "step"})
@@ -111,6 +125,15 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                 prompt += (" Additional geometry: distance is in world units, signed angle is "
                            "goal minus block wrapped to [-pi,pi). Negative changes mean smaller errors. " +
                            json.dumps(dict(current_error=goal_error(state, goal), recent_changes=recent)))
+            if lesson_history is not None:
+                matched = candidates(groups, coverage, rows[-2:], initial)
+                presented[:] = [e["seed"] for g in matched for e in g["evidence"]]
+                if matched:
+                    levels = [initial] + [r["coverage"] for r in rows]
+                    prompt += (" Earlier candidate corrections grouped by condition. Check their exact "
+                               "thresholds against these measured coverage percentages (step 0 onward). "
+                               "Use only applicable advice. Conflicting alternatives are unverified. " +
+                               json.dumps(dict(coverage_history=levels, corrections=matched)))
             if prior_lesson is not None:
                 prompt += (" Previous episode's candidate correction: " + json.dumps(prior_lesson) +
                            ". Apply it when its trigger matches the current observation and recent history.")
@@ -131,6 +154,8 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
             ended = bool(reached or truncated)
             row = dict(step=len(rows)+1, before=previous.tolist(), action=command.tolist(),
                        after=state.tolist(), coverage=coverage)
+            if lesson_history is not None:
+                row["suggested_sources"] = list(presented)
             rows.append(row)
             with (out / "trajectory.jsonl").open("a", encoding="utf-8") as writer:
                 writer.write(json.dumps(row) + "\n")
@@ -140,7 +165,7 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         execution = ProgramExecutor(registry).execute_program(source.replace("STEP_BUDGET", str(limit)))
         if execution.ok and (not ended or len(execution.calls) != 3 * len(rows)):
             raise RuntimeError("Policy ended without a terminal state or expected tool calls")
-        summary = dict(seed=seed, initial_state=reset_pose, variant="geometry" if geometry else "baseline", model=model, max_steps=limit, steps=len(rows),
+        summary = dict(seed=seed, initial_state=reset_pose, variant="geometry" if geometry else "baseline", model=model, reasoning_effort=reasoning_effort(model), max_steps=limit, steps=len(rows),
                        program_ok=execution.ok, task_success=bool(reached), initial_pct=initial,
                        final_pct=coverage, peak_pct=max([initial]+[r["coverage"] for r in rows]),
                        net_progress_pp=coverage-initial, tool_calls=len(execution.calls))
@@ -159,21 +184,32 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
             # Compact full trajectory: credit assignment needs actual actions and pose changes.
             evidence = [[r["step"], r["before"], r["action"], r["after"], round(r["coverage"], 3)]
                         for r in rows]
-            lesson = ask("Revise one actionable policy instruction for the next PushT episode. "
+            family_field = {}
+            guidance = ""
+            if lesson_history is not None:
+                family_field["family"] = {"type":"string","enum":list(FAMILIES)}
+                guidance = (" Earlier instructions remain in the library. Classify the new instruction "
+                            "as zero_overlap for zero-only triggers, losing_overlap for drops on the latest "
+                            "step, or other for different or compound triggers. ")
+            lesson = ask("Propose one actionable policy instruction for the next PushT episode. " + guidance +
                          "Review the previous instruction and executed trajectory. Return an observable "
                          "trigger, a change to the next action, an expected measurable effect, and an "
                          "inclusive evidence range. Treat causal interpretations as hypotheses. " +
-                         json.dumps(dict(previous=prior_lesson, assessment=summary["review"],
+                         json.dumps(dict(previous=groups if lesson_history is not None else prior_lesson, assessment=summary["review"],
                                          columns=["step","before","action","after","coverage_pct"],
                                          evidence=evidence)),
                          dict(trigger={"type":"string"}, action_change={"type":"string"},
                               expected_effect={"type":"string"},
                               first_step={"type":"integer","minimum":1,"maximum":len(rows)},
-                              last_step={"type":"integer","minimum":1,"maximum":len(rows)}), model=model)
+                              last_step={"type":"integer","minimum":1,"maximum":len(rows)}, **family_field), model=model)
             if (not 1 <= lesson["first_step"] <= lesson["last_step"] <= len(rows) or
                     not all(lesson[k].strip() for k in ("trigger","action_change","expected_effect"))):
                 raise ValueError("Invalid review correction; stop before changing the next policy")
-            summary.update(applied_lesson=prior_lesson, next_lesson=dict(source_seed=seed, **lesson))
+            summary["next_lesson"] = dict(source_seed=seed, **lesson)
+            if lesson_history is None:
+                summary["applied_lesson"] = prior_lesson
+            else:
+                summary["prior_lessons"] = list(lesson_history)
         path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(path, json.dumps(summary), flush=True)
         return summary
