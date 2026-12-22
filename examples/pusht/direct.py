@@ -88,7 +88,7 @@ def goal_error(state, goal):
 
 def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAULT_MODEL,
         learn_from_review=False, prior_lesson=None, lesson_history=None,
-        memory=None, review_model=None):
+        memory=None, review_model=None, macro_store=None):
     out.mkdir(parents=True, exist_ok=False)
     env = gym.make("gym_pusht/PushT-v0", obs_type="state", render_mode="rgb_array", max_episode_steps=limit)
     try:
@@ -106,7 +106,12 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         used_advice = {}
         rows = []
         ended = reached = False
-        registry = ToolRegistry(shared_public_names={"get_observation", "choose_target", "step"})
+        names = {"get_observation", "choose_target", "step"}
+        if macro_store is not None:
+            names.add("try_macro")
+        registry = ToolRegistry(shared_public_names=names)
+        active_macro = None
+        attempted = set()
 
         @registry.register(name="get_observation", layer="sensing", capability="camera", public=True)
         def observe():
@@ -178,6 +183,8 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
             ended = bool(reached or truncated)
             row = dict(step=len(rows)+1, before=previous.tolist(), action=command.tolist(),
                        after=state.tolist(), coverage=coverage)
+            if active_macro is not None:
+                row["macro_id"] = active_macro
             if lesson_history is not None:
                 row["suggested_sources"] = list(presented)
             if memory is not None:
@@ -190,8 +197,46 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
             return ended
 
         source = (Path(__file__).with_name("push_policy.py")).read_text(encoding="utf-8-sig")
+        if macro_store is not None:
+            from experience_memory import vector
+            from macro_store import program
+
+            @registry.register(name="try_macro", layer="policy", capability="push", public=True)
+            def try_macro():
+                nonlocal active_macro
+                if coverage < 65 or limit-len(rows) < 3:
+                    return 0
+                hits = macro_store.matches(vector(state, coverage, rows, initial), seed)
+                hit = next((h for h in hits if h["id"] not in attempted), None)
+                if hit is None:
+                    return 0
+                attempted.add(hit["id"])
+                inner = ToolRegistry(shared_public_names={"push"})
+                @inner.register(name="push", layer="control", capability="push", public=True)
+                def push(dx, dy):
+                    target = np.asarray(state[2:4]+[dx, dy], dtype=env.action_space.dtype)
+                    if not env.action_space.contains(target):
+                        return True
+                    prior = coverage
+                    return move(target) or coverage < prior-2
+                adopted.clear()
+                recalled.clear()
+                presented.clear()
+                start = len(rows)
+                active_macro = hit["id"]
+                try:
+                    result = ProgramExecutor(inner).execute_program(program(hit["offsets"]))
+                    if not result.ok:
+                        raise RuntimeError(result.error)
+                finally:
+                    active_macro = None
+                macro_store.record(hit["id"], seed, reached)
+                return 2 if ended else int(len(rows)>start)
+            source = ("for index in range(STEP_BUDGET):\n"
+                      "    status = try_macro()\n    if status == 2:\n        break\n"
+                      "    if status == 0:\n        if step(choose_target(get_observation())):\n            break")
         execution = ProgramExecutor(registry).execute_program(source.replace("STEP_BUDGET", str(limit)))
-        if execution.ok and (not ended or len(execution.calls) != 3 * len(rows)):
+        if execution.ok and (not ended or (macro_store is None and len(execution.calls) != 3 * len(rows))):
             raise RuntimeError("Policy ended without a terminal state or expected tool calls")
         summary = dict(seed=seed, initial_state=reset_pose, variant="geometry" if geometry else "baseline", model=model, reasoning_effort=reasoning_effort(model), max_steps=limit, steps=len(rows),
                        program_ok=execution.ok, task_success=bool(reached), initial_pct=initial,
@@ -199,6 +244,9 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                        net_progress_pp=coverage-initial, tool_calls=len(execution.calls))
         if not execution.ok:
             summary["error"] = execution.error.message
+        if macro_store is not None:
+            summary["macro_steps"] = sum("macro_id" in row for row in rows)
+            summary["llm_decisions"] = len(rows)-summary["macro_steps"]
         if memory is not None:
             summary["memory"] = str(memory.path.resolve())
             summary["memory_filter"] = dict(min_weight=memory.min_weight, max_distance=memory.max_distance)
@@ -290,6 +338,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--review-model", help="episode reviewer (defaults to the action model)")
     parser.add_argument("--memory", type=Path, help="persistent Chroma experience directory")
+    parser.add_argument("--macros", type=Path, help="Chroma directory containing validated endgame macros")
     parser.add_argument("--min-weight", type=float, default=.25)
     parser.add_argument("--max-distance", type=float, default=2.5)
     args = parser.parse_args()
@@ -300,5 +349,9 @@ if __name__ == "__main__":
         from experience_memory import ExperienceMemory
         memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=args.max_distance)
         memory.initialize_weights()
-    run(args.seed, args.max_steps, args.out, geometry=args.geometry, model=args.model, memory=memory,
+    macros = None
+    if args.macros:
+        from macro_store import MacroStore
+        macros = MacroStore(args.macros)
+    run(args.seed, args.max_steps, args.out, geometry=args.geometry, model=args.model, memory=memory, macro_store=macros,
         learn_from_review=memory is not None, review_model=args.review_model)
