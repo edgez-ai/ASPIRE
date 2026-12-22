@@ -13,6 +13,7 @@ def main():
     parser.add_argument("--geometry-only", action="store_true", help="run ten geometry episodes without baselines")
     parser.add_argument("--out", type=Path, help="directory; reuse completed episodes after an interruption")
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--review-model", help="episode reviewer (defaults to the action model)")
     parser.add_argument("--memory", type=Path, help="Chroma experience directory for geometry episodes")
     parser.add_argument("--min-weight", type=float, default=.25)
     parser.add_argument("--max-distance", type=float, default=2.5)
@@ -67,6 +68,8 @@ def main():
                         and (result.get("prior_lessons") == history if cumulative else
                              ("prior_lessons" not in result and result.get("applied_lesson") == lesson))
                         and result["model"] == args.model
+                        and result.get("review_model", result["model"]) == (args.review_model or args.model)
+                        and result.get("review_reasoning_effort", result.get("reasoning_effort", default_effort(args.model))) == reasoning_effort(args.review_model or args.model)
                         and result.get("memory") == (str(memory.path.resolve()) if memory else None)
                         and (not memory or result.get("memory_filter") == dict(
                             min_weight=memory.min_weight, max_distance=memory.max_distance))
@@ -78,7 +81,7 @@ def main():
             else:
                 result = run(seed, 100, folder, geometry=geometry, expected_initial=initial, model=args.model,
                              learn_from_review=args.learn_from_review, prior_lesson=None if cumulative else lesson,
-                             lesson_history=history if cumulative else None, memory=memory)
+                             lesson_history=history if cumulative else None, memory=memory, review_model=args.review_model)
             initial = result["initial_state"]
             result["partition"] = "development" if pair == 0 else "held_out"
             if args.learn_from_review:
