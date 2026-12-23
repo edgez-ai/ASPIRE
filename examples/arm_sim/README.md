@@ -146,3 +146,13 @@ fed back for up to three candidate versions. A frozen candidate runs locally on
 three separate transfers; only a passing candidate is exported as `skills.json`.
 Replay with `sol_transfer_training.py run <skills.json> --source 2 --target 5`.
 The example supplies the phase names, geometry and gripper calibration.
+
+For a paired memory experiment, run `examples/arm_sim/measure_training.py OUT` in
+separate processes with and without `--memory DB`. Use a copy of the training
+collection for the memory condition. Both use the same train and test grid
+pairs. The runner counts actual response and embedding requests separately in
+`requests.json`. To review either condition, run
+`python examples/arm_sim/evaluate_transfer.py OUT/results.json --methods script sensor model --out OUT/evaluations.json`.
+Script checks use simulation ground truth. Sensor checks use only finger and
+tool readings and can abstain. The optional Sol reviewer receives measurements
+without the script verdict and runs after training; its calls are additional.

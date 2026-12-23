@@ -90,7 +90,12 @@ def execute(model, bundle, source, target, video=None):
                       and env.data.site("grasp_tcp").xpos[2] > .055 and placement_ok(env, source, target))
         if video and env.frames:
             save_video(env.frames, video)
-        return dict(source=source, target=target, success=passed, peak_m=peak,
+        measurements = dict(peak_m=peak, fingers_m=env.data.qpos[7:9].tolist(),
+                            tool_height_m=float(env.data.site("grasp_tcp").xpos[2]),
+                            cubes_m=[env.data.body(f"cube{i}").xpos.tolist() for i in range(1,10)])
+        measurements["expected_m"] = [[*slot("target", target), .012] if i == source
+                                      else [*slot("source", i), .012] for i in range(1,10)]
+        return dict(source=source, target=target, success=passed, peak_m=peak, measurements=measurements,
                     error_mm=1000*np.linalg.norm(env.data.body(f"cube{source}").xpos[:2]-slot("target",target)),
                     frames=len(env.frames), calls=[c.tool for c in execution.calls],
                     error=None if execution.ok else execution.error.message)
@@ -127,6 +132,9 @@ if __name__ == "__main__":
     modes.add_parser("teach").add_argument("out", type=Path)
     live = modes.add_parser("learn-live")
     live.add_argument("out", type=Path)
+    memories = live.add_mutually_exclusive_group()
+    memories.add_argument("--no-memory", dest="memory", action="store_const", const=None, default=argparse.SUPPRESS)
+    memories.add_argument("--memory", type=Path, default=Path("outputs/arm_sim/chroma"))
     run = modes.add_parser("run")
     run.add_argument("skill", type=Path)
     run.add_argument("--source", type=int, required=True, choices=range(1, 10))
@@ -137,7 +145,7 @@ if __name__ == "__main__":
         passed = main(args.out)
     elif args.mode == "learn-live":
         from sol_live_learning import train
-        passed = train(args.out)
+        passed = train(args.out, args.memory)
     else:
         bundle = json.loads(args.skill.read_text())
         model = scene(Path("outputs/r1-assets")/REV)

@@ -294,14 +294,21 @@ if __name__ == "__main__":
     parser.add_argument("--review-model", help="episode reviewer (defaults to the action model)")
     parser.add_argument("--memory", type=Path, help="persistent Chroma experience directory")
     parser.add_argument("--min-weight", type=float, default=.25)
-    parser.add_argument("--max-distance", type=float, default=2.5)
+    parser.add_argument("--memory-mode", choices=["geometry", "semantic"], default="geometry")
+    parser.add_argument("--max-distance", type=float)
     args = parser.parse_args()
     if args.max_steps < 1 or not os.getenv("OPENAI_API_KEY"):
         parser.error("A positive step budget and OPENAI_API_KEY are required")
     memory = None
-    if args.memory:
+    if args.memory_mode == "semantic":
+        if not args.memory:
+            parser.error("--memory-mode semantic requires --memory")
+        from pusht_semantic_memory import PushTSemanticMemory
+        memory = PushTSemanticMemory(args.memory, min_weight=args.min_weight,
+                                     max_distance=.25 if args.max_distance is None else args.max_distance)
+    elif args.memory:
         from experience_memory import ExperienceMemory
-        memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=args.max_distance)
+        memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=2.5 if args.max_distance is None else args.max_distance)
         memory.initialize_weights()
     run(args.seed, args.max_steps, args.out, geometry=args.geometry, model=args.model, memory=memory,
         learn_from_review=memory is not None, review_model=args.review_model)

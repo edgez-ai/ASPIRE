@@ -258,3 +258,22 @@ ASPIRE was developed by researchers from NVIDIA, the University of Michigan, the
 采集时应独立改变要泛化的参数；多种绑定都符合数据时，学习器会报告歧义。
 技能发布前需在未参与归纳的输入上单独验证。设备的动作范围、成功判据及反馈由适配器和任务评价器提供。
 照明设备的[两层技能示例](tests/test_parameterized_skill.py)展示了同一接口在机械臂以外的用法。
+
+### Shared semantic experience memory
+
+ASPIRE's [semantic memory](src/cap_harness/semantic_memory.py) persists training
+experience in Chroma. Each adapter supplies a versioned domain, phase, text
+description of the pre-action observation, measured outcome, and evidence.
+The store embeds the description with OpenAI `text-embedding-3-small` (512
+dimensions), retrieves similar positive and negative cases, and maintains
+per-case weights from attributed reviews. Use separate domains for incompatible
+equipment, coordinates or goal semantics. Version the domain when changing
+the descriptor. A new task can implement this interface without changing the
+store. Script execution is independent of the memory and embedding service.
+
+Install `chromadb==1.5.9` in the training environment. R1 `learn-live --memory DIR`
+uses this store by default. PushT `direct.py --memory DIR --memory-mode semantic`
+selects the same implementation. PushT's existing geometry index is still
+available with `--memory-mode geometry`. Both semantic adapters can use one
+database directory; each uses its own collection. Existing PushT geometry
+vectors remain in their original collection.
