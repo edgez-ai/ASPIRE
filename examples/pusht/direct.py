@@ -22,11 +22,11 @@ from cap_harness.runtime import ProgramExecutor
 from lesson_library import FAMILIES, catalog, candidates
 
 
-DEFAULT_MODEL = "gpt-6-luna"
+DEFAULT_MODEL = "gpt-6.2-sol"
 
 
 def default_effort(model):
-    return "low" if model == "gpt-6.2-sol" else "none"
+    return "medium" if model == "gpt-6.2-sol" else "none"
 
 
 def reasoning_effort(model):
@@ -206,6 +206,9 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         if not execution.ok:
             raise RuntimeError(summary["error"])
+        if summary["task_success"] and model == DEFAULT_MODEL:
+            from export_replay import export_replay
+            export_replay(out, summary, rows)
         return finish_review(out, summary, rows, review_model or model, memory, used_advice, learn_from_review, lesson_history, prior_lesson, groups)
     finally:
         env.close()

@@ -1,0 +1,34 @@
+"""Export a successful Sol PushT episode as a standalone offline Python script."""
+import argparse
+import json
+from pathlib import Path
+from pprint import pformat
+
+from replay_runtime import replay
+
+
+def export_replay(folder, report, rows):
+    if not (report["model"] == "gpt-6.2-sol" and report["task_success"] and report["program_ok"]):
+        raise ValueError("A successful Sol demonstration is required")
+    if any("macro_id" in row for row in rows):
+        raise ValueError("Expected a Sol-only demonstration")
+    if not rows or len(rows) != report["steps"] or [r["step"] for r in rows] != list(range(1, len(rows)+1)):
+        raise ValueError("Incomplete trajectory")
+    record = {k: report[k] for k in ("seed", "initial_state", "max_steps")}
+    record["steps"] = [{k: row[k] for k in ("before", "action", "after", "coverage")} for row in rows]
+    result = replay(record)
+    runtime = Path(__file__).with_name("replay_runtime.py").read_text(encoding="utf-8-sig")
+    source = runtime + "\n\nRECORD = " + pformat(record, sort_dicts=False)
+    source += '\n\nif __name__ == "__main__":\n    print(json.dumps(replay(RECORD)))\n'
+    path = folder / "replay.py"
+    path.write_text(source, encoding="utf-8")
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("episode", type=Path)
+    folder = parser.parse_args().episode
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    rows = [json.loads(line) for line in (folder / "trajectory.jsonl").read_text(encoding="utf-8").splitlines()]
+    print(json.dumps(export_replay(folder, report, rows)))
