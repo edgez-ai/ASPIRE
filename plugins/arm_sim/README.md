@@ -245,6 +245,14 @@ python plugins/arm_sim/cardinal_study.py up outputs/station-study --forward-mm 2
 python plugins/arm_sim/cardinal_study.py down outputs/station-study --right-mm -20
 ```
 
-[上工位基准回放](samples/cardinal-replay/up.mp4) · [下工位基准回放](samples/cardinal-replay/down.mp4) · [中心和四个边界中点的回放结果](samples/cardinal-replay/results.json)。录像使用与主观测相同的斜视 RGB 画面；定位使用两个斜视 RGB 视角。两台相机分别标定，用同一时刻的图像重建标记位置。底座装配位移仅用于生成仿真工位。格板与相机在每次回放中保持静止，移动后应重新开始标定。视频中的对勾、叉和问号分别表示抽查通过、发现偏差和证据不足。
+### 双 RGB 回放验证进度
+
+七轴机械臂通过 LwM2M 接收关节与夹爪指令。独立的观察端用两台普通 RGB 相机拍摄同一时刻的画面，通过格板和底座标记估计相对位姿。相机和格板在单次回放中固定，移动后需要重新标定。
+
+**十次仿真回放全部通过。** 同一份离线脚本将源格 2 的方块搬到目标格 5，在上、下工位各测试了中心位置及前后左右各 20 mm 的偏移。每局都观察到了抬起，并在终局核对了全部九个方块的位置。搬运方块的水平落点误差为 4.7–6.0 mm。回放期间无需调用大语言模型。验证范围为带视觉标记的仿真工位，真机精度尚待测量。[逐局结果](samples/cardinal-replay/results.json)
+
+**参考视频**：[上工位双相机同步回放（MP4，约 15 秒）](samples/cardinal-replay/up-dual-rgb.mp4)。左侧为相机 A，右侧为相机 B，可对照查看接近、夹取、抬起和放置时的遮挡。右上角在每次抽查后显示步骤编号和结果：✓ 表示符合预期，✗ 表示观测到偏差，? 表示证据不足。视频中九步均抽查，五次符合预期、四次证据不足，最终放置通过。
+
+同一任务也保留了主相机单视角录像：[上工位](samples/cardinal-replay/up.mp4) · [下工位](samples/cardinal-replay/down.mp4)。
 
 七轴方块技能可在示范和脚本归纳时选择工作台坐标系的 `grasp_yaw_deg`（0、90、−90、180 度）。工具始终从上方接近，一次搬运沿用同一水平朝向；已有脚本未声明角度时按 0 度回放。学习动作与离线执行使用同一旋转转换。

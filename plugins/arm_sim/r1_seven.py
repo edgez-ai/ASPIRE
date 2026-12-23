@@ -168,7 +168,8 @@ SECOND_FRAME = Resource("table-observer", "/33001/0/2")
 
 
 class Simulation:
-    def __init__(self,model):
+    def __init__(self,model, *, dual_view_video=False):
+        self.dual_view_video = dual_view_video
         self.model=model
         self.data=mj.MjData(model)
         self.data.qpos[:7]=HOME
@@ -195,11 +196,24 @@ class Simulation:
             return self.renderer.render().copy()
         raise KeyError(resource)
 
+    def recording_frame(self):
+        primary = self.read(FRAME)
+        if not self.dual_view_video:
+            return primary
+        import cv2
+        # Both renders read the same simulation state, with no intervening physics step.
+        secondary = self.read(SECOND_FRAME)
+        for view, label in ((primary, "CAM A"), (secondary, "CAM B")):
+            cv2.rectangle(view, (5, 5), (72, 29), (28, 30, 34), -1)
+            cv2.putText(view, label, (11, 22), cv2.FONT_HERSHEY_SIMPLEX,
+                        .48, (245, 245, 245), 1, cv2.LINE_AA)
+        return np.concatenate((primary, secondary), axis=1)
+
     def advance(self):
         mj.mj_step(self.model,self.data,nstep=10)
         mj.mj_forward(self.model,self.data)
         if self.recording and int(round(self.data.time/.02))%4==0:
-            self.frames.append(self.read(FRAME))
+            self.frames.append(self.recording_frame())
 
     def execute(self,resource,args):
         if resource==TARGET:
@@ -282,7 +296,8 @@ def placement_ok(env, source, target):
 def save_video(frames,path):
     import imageio_ffmpeg
     path.parent.mkdir(parents=True,exist_ok=True)
-    w=imageio_ffmpeg.write_frames(str(path),(480,320),fps=12.5,codec="libx264",
+    height, width = frames[0].shape[:2]
+    w=imageio_ffmpeg.write_frames(str(path),(width,height),fps=12.5,codec="libx264",
                                    output_params=["-movflags","+faststart"])
     w.send(None)
     try:

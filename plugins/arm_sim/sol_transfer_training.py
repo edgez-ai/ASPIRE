@@ -12,7 +12,7 @@ from cap_harness.episode_cost import episode_cost
 from cap_harness.registry import ToolRegistry
 from cap_harness.runtime import ProgramExecutor
 from cap_harness.parameterized_skill import learn_steps
-from r1_seven import FRAME, GRIP, REV, STATE, TARGET, Simulation, placement_ok, save_video, scene, slot, solve
+from r1_seven import GRIP, REV, STATE, TARGET, Simulation, placement_ok, save_video, scene, slot, solve
 from r1_transfer_skill import extract, finger_step, waypoint_step
 
 MODEL = "gpt-6.2-sol"
@@ -90,13 +90,13 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
     audit = ExecutionAudit(audit_probability, audit_seed)
     if devices is None:
         from network_arm import local_devices
-        plant = Simulation(model)
+        plant = Simulation(model, dual_view_video=True)
         plant.recording = video is not None
         try:
             env, observer = local_devices(plant)
         except ValueError as err:
             if video:
-                save_video([plant.read(FRAME)] * 12, video)
+                save_video([plant.recording_frame()] * 12, video)
             plant.close()
             return dict(source=source, target=target, success=False, verdict="uncertain",
                         placement_verified=None, lift_witnessed=False, error_mm=None, audit=audit.report(),
@@ -161,7 +161,7 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
             finally:
                 if video and audit.samples and audit.samples[-1]["step"] == audit.steps:
                     # Hold the post-action frame for 0.56 s, including a stop on deviation.
-                    marked = audit_frame(env.read(FRAME), audit.samples[-1])
+                    marked = audit_frame(plant.recording_frame(), audit.samples[-1])
                     plant.frames.extend([marked] * 7)
 
         @reg.register(name="move_tool", layer="atomic", capability="motion", public=True)
