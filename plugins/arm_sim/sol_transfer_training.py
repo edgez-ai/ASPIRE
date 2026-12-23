@@ -12,7 +12,7 @@ from cap_harness.episode_cost import episode_cost
 from cap_harness.registry import ToolRegistry
 from cap_harness.runtime import ProgramExecutor
 from cap_harness.parameterized_skill import learn_steps
-from r1_seven import GRIP, REV, TARGET, Simulation, placement_ok, save_video, scene, slot, solve
+from r1_seven import FRAME, GRIP, REV, TARGET, Simulation, placement_ok, save_video, scene, slot, solve
 from r1_transfer_skill import extract, finger_step, waypoint_step
 
 MODEL = "gpt-6.2-sol"
@@ -43,6 +43,28 @@ def teach(demos, review=None):
                "Return pick and place separately. Demonstrations: " + json.dumps(demos)
                + (" Revise the previous proposal using its development outcomes: " + json.dumps(review) if review else ""),
                fields, model=MODEL)
+
+
+def audit_frame(rgb, sample):
+    """Mark a completed observation on a recording-only RGB frame."""
+    import cv2
+    frame = rgb.copy()
+    x = frame.shape[1] - 25
+    y = 24
+    cv2.rectangle(frame, (x-105, 5), (x+19, 43), (28, 30, 34), -1)
+    cv2.putText(frame, f"CHECK {sample['step']}", (x-98, y+5),
+                cv2.FONT_HERSHEY_SIMPLEX, .48, (245, 245, 245), 1, cv2.LINE_AA)
+    verdict = sample["verdict"]
+    if verdict == "matched":
+        cv2.polylines(frame, [np.int32([(x-11,y), (x-4,y+7), (x+11,y-9)])],
+                      False, (65, 225, 125), 4, cv2.LINE_AA)
+    elif verdict == "deviation":
+        for dy in (-9, 9):
+            cv2.line(frame, (x-9,y-dy), (x+9,y+dy), (255, 75, 75), 4, cv2.LINE_AA)
+    else:
+        cv2.putText(frame, "?", (x-7,y+9), cv2.FONT_HERSHEY_SIMPLEX, .85,
+                    (255, 200, 80), 2, cv2.LINE_AA)
+    return frame
 
 
 def execute(model, bundle, source, target, video=None, *, audit_probability=.25, audit_seed=None, devices=None):
@@ -86,7 +108,13 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
             return ("uncertain" if point is None else "matched"), measured
 
         def check():
-            audit.after_action(dict(tool=tool, cube=cube, closed=closed), observer.read, compare)
+            try:
+                audit.after_action(dict(tool=tool, cube=cube, closed=closed), observer.read, compare)
+            finally:
+                if video and audit.samples and audit.samples[-1]["step"] == audit.steps:
+                    # Hold the post-action frame for 0.56 s, including a stop on deviation.
+                    marked = audit_frame(env.read(FRAME), audit.samples[-1])
+                    env.frames.extend([marked] * 7)
 
         @reg.register(name="move_tool", layer="atomic", capability="motion", public=True)
         def move_tool(position, rotation):

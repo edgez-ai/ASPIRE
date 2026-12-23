@@ -10,8 +10,46 @@
     "training_passed": false,
     "replay_success": true,
     "error": null,
-    "frames": 127,
-    "estimated_training_usd": 0.08689000000000001
+    "frames": 190,
+    "estimated_training_usd": 0.08689000000000001,
+    "sampled_steps": [
+      {
+        "step": 1,
+        "verdict": "matched"
+      },
+      {
+        "step": 2,
+        "verdict": "matched"
+      },
+      {
+        "step": 3,
+        "verdict": "uncertain"
+      },
+      {
+        "step": 4,
+        "verdict": "matched"
+      },
+      {
+        "step": 5,
+        "verdict": "matched"
+      },
+      {
+        "step": 6,
+        "verdict": "matched"
+      },
+      {
+        "step": 7,
+        "verdict": "matched"
+      },
+      {
+        "step": 8,
+        "verdict": "uncertain"
+      },
+      {
+        "step": 9,
+        "verdict": "matched"
+      }
+    ]
   },
   "right": {
     "base_offset_mm": [
@@ -24,8 +62,14 @@
     "training_passed": false,
     "replay_success": false,
     "error": "program execution failed: RuntimeError: IK failed at [ 0.0849994  -0.3199993   0.08999986], err=0.0463",
-    "frames": 5,
-    "estimated_training_usd": 0.029803999999999997
+    "frames": 12,
+    "estimated_training_usd": 0.029803999999999997,
+    "sampled_steps": [
+      {
+        "step": 1,
+        "verdict": "matched"
+      }
+    ]
   },
   "down": {
     "base_offset_mm": [
@@ -38,8 +82,46 @@
     "training_passed": false,
     "replay_success": true,
     "error": null,
-    "frames": 127,
-    "estimated_training_usd": 0.032934
+    "frames": 190,
+    "estimated_training_usd": 0.032934,
+    "sampled_steps": [
+      {
+        "step": 1,
+        "verdict": "matched"
+      },
+      {
+        "step": 2,
+        "verdict": "matched"
+      },
+      {
+        "step": 3,
+        "verdict": "matched"
+      },
+      {
+        "step": 4,
+        "verdict": "matched"
+      },
+      {
+        "step": 5,
+        "verdict": "matched"
+      },
+      {
+        "step": 6,
+        "verdict": "matched"
+      },
+      {
+        "step": 7,
+        "verdict": "matched"
+      },
+      {
+        "step": 8,
+        "verdict": "uncertain"
+      },
+      {
+        "step": 9,
+        "verdict": "matched"
+      }
+    ]
   },
   "left": {
     "base_offset_mm": [
@@ -52,7 +134,13 @@
     "training_passed": false,
     "replay_success": false,
     "error": "program execution failed: RuntimeError: IK failed at [ 0.08500021 -0.32000007  0.0899999 ], err=0.0795",
-    "frames": 5,
-    "estimated_training_usd": 0.028099999999999997
+    "frames": 12,
+    "estimated_training_usd": 0.028099999999999997,
+    "sampled_steps": [
+      {
+        "step": 1,
+        "verdict": "matched"
+      }
+    ]
   }
 }
