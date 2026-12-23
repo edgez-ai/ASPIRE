@@ -133,3 +133,16 @@ literal, a named input, or a numeric vector relative to a named input. The
 dispatch. The R1 adapter determines the appropriate reference point, coordinate
 frame, tool orientation, inverse kinematics and physical success checks.
 Existing v1 transfer JSON files can still be passed to the same run command.
+
+### Learn a replayable script during Sol-guided simulation
+
+From the repository root with `src;examples/pusht` on PYTHONPATH, run
+`python examples/arm_sim/sol_transfer_training.py learn-live outputs/arm_sim/live-training`
+with a new output directory. Sol plans each pick and place phase from numeric
+simulator observations. The runner records the actual command and before/after
+state. It retries failed demonstrations with their execution history. Only
+verified demonstrations are sent for script synthesis. Development failures are
+fed back for up to three candidate versions. A frozen candidate runs locally on
+three separate transfers; only a passing candidate is exported as `skills.json`.
+Replay with `sol_transfer_training.py run <skills.json> --source 2 --target 5`.
+The example supplies the phase names, geometry and gripper calibration.

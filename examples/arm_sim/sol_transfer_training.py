@@ -36,18 +36,22 @@ def demonstration(model, source, target):
     return {"parameters": anchors, "actions": actions}
 
 
-def teach(demos):
-    from direct import ask
-
-    command = {"type": "object", "additionalProperties": False,
+def command_schema():
+    return {"type": "object", "additionalProperties": False,
                "properties": {"op": {"type": "string", "enum": ["move", "fingers"]},
                               "value": {"type": "number"}}, "required": ["op", "value"]}
-    fields = {name: {"type": "array", "items": command} for name in ("pick", "place")}
+
+
+def teach(demos, review=None):
+    from direct import ask
+
+    fields = {name: {"type": "array", "items": command_schema()} for name in ("pick", "place")}
     return ask("Infer two reusable ordered subskills from these successful R1 episodes. "
                "Each subskill takes its own table position. A move goes to its position's XY "
                "and value is absolute tool height in metres; fingers sets slide travel in metres. "
                "Use the observed values and order, including approach, lift and retreat. "
-               "Return pick and place separately. Demonstrations: " + json.dumps(demos),
+               "Return pick and place separately. Demonstrations: " + json.dumps(demos)
+               + (" Revise the previous proposal using its development outcomes: " + json.dumps(review) if review else ""),
                fields, model=MODEL)
 
 
@@ -121,6 +125,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     modes.add_parser("teach").add_argument("out", type=Path)
+    live = modes.add_parser("learn-live")
+    live.add_argument("out", type=Path)
     run = modes.add_parser("run")
     run.add_argument("skill", type=Path)
     run.add_argument("--source", type=int, required=True, choices=range(1, 10))
@@ -129,6 +135,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.mode == "teach":
         passed = main(args.out)
+    elif args.mode == "learn-live":
+        from sol_live_learning import train
+        passed = train(args.out)
     else:
         bundle = json.loads(args.skill.read_text())
         model = scene(Path("outputs/r1-assets")/REV)
