@@ -8,6 +8,15 @@ from instance_skills import adapt, save, version_model
 from sol_transfer_training import execute
 
 
+def table_view_model(version):
+    model = version_model(version)
+    # MuJoCo cameras look down local -Z; identity keeps table +X right and +Y up.
+    preview = model.camera("preview")
+    preview.pos[:] = [0, -.27, 1.4]
+    preview.quat[:] = [1, 0, 0, 0]
+    return model
+
+
 def main():
     directory = Path(__file__).parent
     layouts = json.loads((directory / "cardinal_layouts.json").read_text())
@@ -36,7 +45,7 @@ def main():
             status = "original candidate"
     video = args.out / f"{side}.mp4"
     bundle = json.loads(script.read_text())
-    result = execute(version_model(version), bundle, 2, 5, video=video, audit_probability=1.)
+    result = execute(table_view_model(version), bundle, 2, 5, video=video, audit_probability=1.)
     save(args.out / f"{side}.json", dict(layout=layout, validated=passed, script=status, replay=result))
     print(side, status, result["verdict"], result["frames"], flush=True)
 
