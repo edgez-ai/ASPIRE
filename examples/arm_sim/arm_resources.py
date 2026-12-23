@@ -5,7 +5,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from resource_environment import Binding, Feedback, Resource, ResourceEnvironment
+from cap_harness.resource_environment import Binding, Feedback, Resource, ResourceEnvironment
 
 
 CAP, RESET, MOVE, STATE = [Resource("planar-arm", f"/33010/0/{i}") for i in range(4)]

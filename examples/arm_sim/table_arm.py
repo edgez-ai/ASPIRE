@@ -3,7 +3,7 @@ import colorsys
 import mujoco
 import numpy as np
 
-from resource_environment import Binding, Resource
+from cap_harness.resource_environment import Binding, Resource
 
 CAP, RESET, COMMAND, STATE = [Resource("cartesian-arm", f"/33011/0/{i}") for i in range(4)]
 MOTOR_TARGET = Resource("cartesian-arm", "/33011/0/4")

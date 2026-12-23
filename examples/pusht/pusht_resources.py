@@ -3,7 +3,7 @@ import gymnasium as gym
 import gym_pusht
 import numpy as np
 
-from resource_environment import Binding, Feedback, Resource, ResourceEnvironment
+from cap_harness.resource_environment import Binding, Feedback, Resource, ResourceEnvironment
 
 
 CAPABILITIES = Resource("pusht-actuator", "/33000/0/0")

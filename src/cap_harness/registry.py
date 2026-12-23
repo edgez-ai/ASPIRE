@@ -306,6 +306,21 @@ class ToolRegistry:
         if _is_privileged_extension_name(name):
             raise ValueError(f"privileged extension cannot be public: {name!r}")
 
+    def learn_skill(self, name, demonstrations):
+        """Infer bindings from successful demonstrations and register the resulting skill."""
+        from cap_harness.parameterized_skill import learn_steps
+
+        examples = list(demonstrations)
+        steps = learn_steps(examples)
+        return self.register_skill(name, examples[0]["parameters"], steps)
+
+    def register_skill(self, name, parameters, steps):
+        """Publish a parameterized sequence of previously registered public tools."""
+        from cap_harness.parameterized_skill import CompositeSkill
+
+        skill = CompositeSkill(self, parameters, steps)
+        return self.register(skill, name=name, layer="composite", capability=name, public=True)
+
     def get_spec(self, name: str) -> ToolSpec:
         """Return registration metadata or raise ``KeyError``."""
         return self._specs[name]

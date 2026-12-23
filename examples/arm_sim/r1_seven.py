@@ -57,7 +57,7 @@ def slot(kind,i):
     row,col=divmod(i-1,3)
     return np.array([(.085 if kind=="source" else -.085)+(col-1)*.05,-.27+(row-1)*.05])
 
-from resource_environment import Resource
+from cap_harness.resource_environment import Resource
 
 TARGET = Resource("r1-7a", "/33013/0/0")
 GRIP = Resource("r1-7a", "/33013/0/1")

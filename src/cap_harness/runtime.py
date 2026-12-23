@@ -30,6 +30,7 @@ from cap_harness.contracts import (
     Trajectory,
 )
 from cap_harness.errors import ApiError, ErrorCode
+from cap_harness.parameterized_skill import CompositeSkill
 from cap_harness.registry import ToolRegistry
 
 ALLOWED_IMPORTS = frozenset({"math"})
@@ -325,7 +326,6 @@ class ProgramExecutor:
         kwargs: Mapping[str, object],
     ) -> object:
         started = time.perf_counter()
-        index = len(self._calls)
         inputs_summary = MappingProxyType(
             {
                 "positional": tuple(_value_summary(item) for item in args),
@@ -335,12 +335,15 @@ class ProgramExecutor:
             }
         )
         try:
-            result = function(*args, **kwargs)
+            if isinstance(function, CompositeSkill):
+                result = function.invoke(self._wrapped_tool, args, kwargs)
+            else:
+                result = function(*args, **kwargs)
         except Exception as exc:
             error = getattr(exc, "error", None)
             self._calls.append(
                 CallTrace(
-                    index=index,
+                    index=len(self._calls),
                     tool=name,
                     ok=False,
                     duration_s=time.perf_counter() - started,
@@ -362,7 +365,7 @@ class ProgramExecutor:
             call_ok = True
         self._calls.append(
             CallTrace(
-                index=index,
+                index=len(self._calls),
                 tool=name,
                 ok=call_ok,
                 duration_s=time.perf_counter() - started,

@@ -245,3 +245,16 @@ If you find ASPIRE useful in your research, please cite:
 ```
 
 ASPIRE was developed by researchers from NVIDIA, the University of Michigan, the University of Illinois Urbana-Champaign, UC Berkeley, and Carnegie Mellon University.
+
+### 从示范学习基础能力与组合脚本
+
+设备适配器通过 LwM2M 资源读取观测、执行驱动命令。ASPIRE 的
+`ToolRegistry.learn_skill(name, demonstrations)` 接收调用方已验证成功的示范。
+每条示范包含任务参数 `parameters` 和有序的 `steps`，每步给出已注册的
+`capability` 和实际 `arguments`。基础技能可以调用驱动能力，组合技能可用相同格式
+调用已注册的基础技能。两者都可由 `ProgramExecutor` 按名称调用，执行轨迹包含子调用。
+
+当前归纳器要求至少两条步骤对齐的示范，可学习常量、参数引用和固定向量偏移。
+采集时应独立改变要泛化的参数；多种绑定都符合数据时，学习器会报告歧义。
+技能发布前需在未参与归纳的输入上单独验证。设备的动作范围、成功判据及反馈由适配器和任务评价器提供。
+照明设备的[两层技能示例](tests/test_parameterized_skill.py)展示了同一接口在机械臂以外的用法。

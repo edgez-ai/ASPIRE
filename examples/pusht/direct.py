@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 import cv2
 from pusht_resources import pusht_environment
-from resource_environment import Feedback
+from cap_harness.resource_environment import Feedback
 import numpy as np
 
 from cap_harness.registry import ToolRegistry

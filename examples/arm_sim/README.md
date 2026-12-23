@@ -69,7 +69,7 @@ observer endpoint renders an RGB frame. This is a simulation-only joint-position
 interface. No serial bus, hardware calibration or real motor SDK commands are used.
 
 ```powershell
-$env:PYTHONPATH = 'examples/pusht'
+$env:PYTHONPATH = 'src;examples/pusht'
 python examples/arm_sim/r1_seven.py --source 3 --target 7 --video outputs/arm_sim/r1-seven-source3-target7.mp4
 ```
 
@@ -116,3 +116,20 @@ python examples/arm_sim/r1_seven.py --dimensions my_arm.json --source 3 --target
 
 To reproduce the run with the default dimension profile, execute
 `python examples/arm_sim/r1_imitation.py outputs/arm_sim/r1-training-new` from the repository root with the Python path above. The destination must be new.
+
+### 从七轴示范提取参数化搬运脚本
+
+`pick_place(env, skill, pick_position, place_position)` 使用工作台坐标系的两个三维支撑面位置（米）。示范中的工具姿态、相对偏移和夹爪动作写入 JSON，执行时通过 IK 重算七轴目标。当前示范覆盖水平台面和相同方块，工具朝向沿用示范。CLI 会检查抬起、释放、撤离以及九个方块的最终位置。
+
+```powershell
+$env:PYTHONPATH = 'src;examples/pusht'
+python examples/arm_sim/r1_transfer_skill.py teach outputs/arm_sim/parameter-skill/skill.json
+python examples/arm_sim/r1_transfer_skill.py run outputs/arm_sim/parameter-skill/skill.json --source 3 --target 7
+```
+
+The v2 skill file stores an ordered list of capability calls. Arguments can be a
+literal, a named input, or a numeric vector relative to a named input. The
+[shared runner](../../src/cap_harness/parameterized_skill.py) binds the full sequence before
+dispatch. The R1 adapter determines the appropriate reference point, coordinate
+frame, tool orientation, inverse kinematics and physical success checks.
+Existing v1 transfer JSON files can still be passed to the same run command.

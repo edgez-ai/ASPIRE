@@ -1,0 +1,71 @@
+[
+  {
+    "source": 2,
+    "target": 5,
+    "success": true,
+    "peak_m": 0.07282365655633621,
+    "error_mm": 5.693241026657465,
+    "frames": 127,
+    "calls": [
+      "set_fingers",
+      "move_tool",
+      "move_tool",
+      "set_fingers",
+      "move_tool",
+      "pick",
+      "move_tool",
+      "move_tool",
+      "set_fingers",
+      "move_tool",
+      "place",
+      "transfer"
+    ],
+    "error": null
+  },
+  {
+    "source": 4,
+    "target": 2,
+    "success": true,
+    "peak_m": 0.07619744639221722,
+    "error_mm": 5.808285275784568,
+    "frames": 0,
+    "calls": [
+      "set_fingers",
+      "move_tool",
+      "move_tool",
+      "set_fingers",
+      "move_tool",
+      "pick",
+      "move_tool",
+      "move_tool",
+      "set_fingers",
+      "move_tool",
+      "place",
+      "transfer"
+    ],
+    "error": null
+  },
+  {
+    "source": 7,
+    "target": 4,
+    "success": true,
+    "peak_m": 0.07909643825276999,
+    "error_mm": 6.142932854542338,
+    "frames": 0,
+    "calls": [
+      "set_fingers",
+      "move_tool",
+      "move_tool",
+      "set_fingers",
+      "move_tool",
+      "pick",
+      "move_tool",
+      "move_tool",
+      "set_fingers",
+      "move_tool",
+      "place",
+      "transfer"
+    ],
+    "error": null
+  }
+]

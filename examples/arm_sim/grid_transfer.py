@@ -5,7 +5,7 @@ from pathlib import Path
 import math
 import cv2
 
-from resource_environment import Feedback, ResourceEnvironment
+from cap_harness.resource_environment import Feedback, ResourceEnvironment
 from table_arm import BINDING, TableArm, VIEW
 from table_observer import DeviceSession
 
