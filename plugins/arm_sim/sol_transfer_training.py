@@ -192,6 +192,7 @@ if __name__ == "__main__":
     adapt.add_argument("--candidate", type=Path)
     adapt.add_argument("--dimensions", type=Path)
     adapt.add_argument("--camera-yaw-deg", type=float)
+    adapt.add_argument("--base-yaw-deg", type=float)
     adapt.add_argument("--base-offset-mm", nargs=2, type=float, metavar=("X", "Y"))
     replay.add_argument("--video", type=Path)
     replay.add_argument("--source", type=int, required=True, choices=range(1, 10))
@@ -202,7 +203,7 @@ if __name__ == "__main__":
     if args.mode in ("adapt-instance", "replay-instance"):
         import instance_skills
         if args.mode == "adapt-instance":
-            passed = instance_skills.adapt(args.store, args.instance, args.candidate, args.dimensions, args.camera_yaw_deg, args.base_offset_mm)
+            passed = instance_skills.adapt(args.store, args.instance, args.candidate, args.dimensions, args.camera_yaw_deg, args.base_offset_mm, args.base_yaw_deg)
         else:
             passed = instance_skills.replay(args.store, args.instance, args.source, args.target,
                                             args.observation_sample_rate, args.audit_seed, args.video)

@@ -17,12 +17,12 @@ def camera_yaw(version):
     return json.loads(config.read_text())["yaw_deg"] if config and config.exists() else 0.
 
 
-def base_offset(version):
+def base_pose(version):
     config = version / "base.json" if version else None
-    return json.loads(config.read_text())["offset_xy_mm"] if config and config.exists() else [0., 0.]
+    return json.loads(config.read_text()) if config and config.exists() else {}
 
 
-def adapt(root, name, candidate, dimensions, yaw=None, offset=None):
+def adapt(root, name, candidate, dimensions, yaw=None, offset=None, base_yaw=None):
     instance = SceneInstance(root, "r1", name)
     previous = instance.active()
     version = instance.begin("versions")
@@ -30,9 +30,11 @@ def adapt(root, name, candidate, dimensions, yaw=None, offset=None):
         dimensions = previous / "dimensions.json"
     calibration = load_dimensions(dimensions)
     yaw = camera_yaw(previous) if yaw is None else yaw
-    offset = base_offset(previous) if offset is None else offset
-    model = scene(Path("outputs/r1-assets") / REV, calibration, camera_yaw_deg=yaw, base_offset_mm=offset)
-    save(version / "base.json", {"offset_xy_mm": offset})
+    prior_pose = base_pose(previous)
+    offset = prior_pose.get("offset_xy_mm", [0., 0.]) if offset is None else offset
+    base_yaw = prior_pose.get("yaw_deg", 0.) if base_yaw is None else base_yaw
+    model = scene(Path("outputs/r1-assets") / REV, calibration, camera_yaw_deg=yaw, base_offset_mm=offset, base_yaw_deg=base_yaw)
+    save(version / "base.json", {"offset_xy_mm": offset, "yaw_deg": base_yaw})
     save(version / "camera.json", {"yaw_deg": yaw})
     save(version / "dimensions.json", calibration)
     origin = candidate or (previous / "skills.json" if previous else None)
@@ -61,6 +63,13 @@ def adapt(root, name, candidate, dimensions, yaw=None, offset=None):
     return True
 
 
+def version_model(version):
+    pose = base_pose(version)
+    return scene(Path("outputs/r1-assets") / REV, version / "dimensions.json",
+                 camera_yaw_deg=camera_yaw(version), base_offset_mm=pose.get("offset_xy_mm", [0., 0.]),
+                 base_yaw_deg=pose.get("yaw_deg", 0.))
+
+
 def replay(root, name, source, target, rate, seed, video=None):
     instance = SceneInstance(root, "r1", name)
     version = instance.active()
@@ -68,8 +77,7 @@ def replay(root, name, source, target, rate, seed, video=None):
         raise ValueError(f"No validated skill for instance {name}")
     run = instance.begin("runs")
     save(run / "request.json", dict(version=version.name, source=source, target=target))
-    model = scene(Path("outputs/r1-assets") / REV, version / "dimensions.json", camera_yaw_deg=camera_yaw(version),
-                  base_offset_mm=base_offset(version))
+    model = version_model(version)
     bundle = json.loads((version / "skills.json").read_text())
     result = execute(model, bundle, source, target, video=video, audit_probability=rate, audit_seed=seed)
     save(run / "result.json", result)

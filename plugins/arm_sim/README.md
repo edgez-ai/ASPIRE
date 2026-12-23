@@ -234,3 +234,18 @@ python -m cap_harness.task_plugins run r1 replay-instance bench-a --source 2 --t
 可用 `--store` 指定根目录。每个实例保留尺寸快照、开发和验证观测，以及带版本引用的回放记录。可用 `adapt-instance --dimensions FILE` 改变工位尺寸；同一实例再次适配时默认沿用其活动版本的尺寸。相机重装后可显式分配新实例 ID。此入口目前使用本地仿真，实例 ID 由操作者指定。
 
 工位可通过 `adapt-instance --base-offset-mm X Y` 配置底座在工作台坐标系中的水平平移，单位毫米。`--camera-yaw-deg` 单独设置相机组绕工作台中心的视角变化。两者各自保存到实例版本，回放自动加载。既有版本缺少底座配置时使用原始安装位置。此实验使用给定的底座安装标定。
+
+### 工作台四侧学习与回放
+
+从工作台中心看，上为 +Y、右为 +X。四个底座与中心相距 250 mm，朝向中心。臂长、任务、审议模型与验收条件共用，底座和相机位姿见 [布局文件](cardinal_layouts.json)。相机组绕工作台中心按 90° 间隔布置。
+
+从仓库根目录为四组分别运行以下实验。每个实例有独立经验和训练记录，重新运行请指定新的输出目录。
+
+```powershell
+$env:PYTHONPATH = "src"
+foreach ($side in "up","right","down","left") {
+    python plugins/arm_sim/cardinal_study.py $side outputs/cardinal-study
+}
+```
+
+[四工位回放对照](samples/cardinal-replay/comparison.mp4)显示源格 2 到目标格 5 的相同任务；某格停止后保持最后一帧。此次四个实例均未通过完整训练验收，视频使用原候选脚本，上、下完成，左、右因逆运动学求解失败停止。[逐工位结果](samples/cardinal-replay/results.json)

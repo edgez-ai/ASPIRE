@@ -30,7 +30,7 @@ def fetch(root, name):
     return path
 
 
-def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.)):
+def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.), base_yaw_deg=0.):
     xml=ET.parse(fetch(root,"scene.xml")).getroot()
     apply_dimensions(xml, dimensions)
     names=[m.get("file") for m in xml.findall("asset/mesh")]
@@ -47,6 +47,10 @@ def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.)):
     position = np.fromstring(base.get("pos"), sep=" ")
     position[:2] += offset / 1000
     base.set("pos", " ".join(map(str, position)))
+    if not np.isfinite(base_yaw_deg):
+        raise ValueError("Base yaw must be finite")
+    half_angle = np.deg2rad(base_yaw_deg) / 2
+    base.set("quat", f"{np.cos(half_angle)} 0 0 {np.sin(half_angle)}")
     ET.SubElement(wb,"camera",name="preview",pos=".55 -.72 .49",xyaxes=".64 .77 0 -.36 .30 .88",fovy="43")
     for name, pos, up in [("observer_a", ".0 -.49 .60", "0 .94 .34"),
                           ("observer_b", ".0 -.04 .60", "0 .94 -.36")]:

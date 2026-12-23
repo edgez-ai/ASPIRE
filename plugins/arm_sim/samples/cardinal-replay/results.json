@@ -1,0 +1,58 @@
+{
+  "up": {
+    "base_offset_mm": [
+      0,
+      -20
+    ],
+    "base_yaw_deg": 0,
+    "camera_yaw_deg": 45,
+    "script": "original candidate",
+    "training_passed": false,
+    "replay_success": true,
+    "error": null,
+    "frames": 127,
+    "estimated_training_usd": 0.08689000000000001
+  },
+  "right": {
+    "base_offset_mm": [
+      250,
+      -270
+    ],
+    "base_yaw_deg": -90,
+    "camera_yaw_deg": 135,
+    "script": "original candidate",
+    "training_passed": false,
+    "replay_success": false,
+    "error": "program execution failed: RuntimeError: IK failed at [ 0.0849994  -0.3199993   0.08999986], err=0.0463",
+    "frames": 5,
+    "estimated_training_usd": 0.029803999999999997
+  },
+  "down": {
+    "base_offset_mm": [
+      0,
+      -520
+    ],
+    "base_yaw_deg": 180,
+    "camera_yaw_deg": -135,
+    "script": "original candidate",
+    "training_passed": false,
+    "replay_success": true,
+    "error": null,
+    "frames": 127,
+    "estimated_training_usd": 0.032934
+  },
+  "left": {
+    "base_offset_mm": [
+      -250,
+      -270
+    ],
+    "base_yaw_deg": 90,
+    "camera_yaw_deg": -45,
+    "script": "original candidate",
+    "training_passed": false,
+    "replay_success": false,
+    "error": "program execution failed: RuntimeError: IK failed at [ 0.08500021 -0.32000007  0.0899999 ], err=0.0795",
+    "frames": 5,
+    "estimated_training_usd": 0.028099999999999997
+  }
+}
