@@ -10,11 +10,20 @@ import xml.etree.ElementTree as ET
 import mujoco as mj
 import numpy as np
 
-from r1_dimensions import apply_dimensions
+from r1_dimensions import apply_dimensions, load_dimensions
 
 REV = "e2faf3ec17f589db2139c51b020592a4a05f836b"
 URL = f"https://raw.githubusercontent.com/unitreerobotics/R1-7A/{REV}/assets/r1arm/"
 JOINTS = [f"J{i}" for i in range(1,8)]
+# Fiducial centres in metres in the mechanical base frame (device geometry).
+BASE_TAGS = [[-.09, -.095, .065], [.09, -.095, .065], [0., -.155, .065]]
+TAG_RADIUS = .008
+
+
+def tag_color(index):
+    return colorsys.hsv_to_rgb((.89, .94, .985)[index], .96, .40)
+
+
 HOME = [0,1.2,0,-1.2,0,0,0]
 
 
@@ -30,9 +39,15 @@ def fetch(root, name):
     return path
 
 
-def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.), base_yaw_deg=0.):
+def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.), base_yaw_deg=0., base_height_mm=0., base_tilt_deg=0., kinematics_only=False):
     xml=ET.parse(fetch(root,"scene.xml")).getroot()
+    dimensions = dimensions if isinstance(dimensions, dict) else load_dimensions(dimensions)
     apply_dimensions(xml, dimensions)
+    custom = xml.find("custom")
+    if custom is None:
+        custom = ET.SubElement(xml, "custom")
+    ET.SubElement(custom, "text", name="factory_profile", data=json.dumps(dict(
+        schema=2, model_revision=REV, dimensions=dimensions, base_tag_centers_m=BASE_TAGS)))
     names=[m.get("file") for m in xml.findall("asset/mesh")]
     with ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(lambda n:fetch(root,"meshes/"+n),names))
@@ -40,24 +55,52 @@ def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.), 
     for element in [*xml.findall("include"),xml.find("keyframe")]:
         xml.remove(element)
     wb=xml.find("worldbody")
+    if kinematics_only:
+        return mj.MjModel.from_xml_string(ET.tostring(xml, encoding="unicode"))
+    visual = xml.find("visual")
+    if visual is None:
+        visual = ET.SubElement(xml, "visual")
+    settings = visual.find("global")
+    if settings is None:
+        settings = ET.SubElement(visual, "global")
+    settings.set("offwidth", "960")
+    settings.set("offheight", "640")
     offset = np.asarray(base_offset_mm, dtype=float)
     if offset.shape != (2,) or not np.isfinite(offset).all():
         raise ValueError("Base offset requires two finite table-frame coordinates in mm")
     base = wb.find("body[@name='base_link']")
     position = np.fromstring(base.get("pos"), sep=" ")
     position[:2] += offset / 1000
+    if not np.isfinite([base_height_mm, base_tilt_deg]).all():
+        raise ValueError("Mount height and tilt must be finite")
+    position[2] += base_height_mm / 1000
     base.set("pos", " ".join(map(str, position)))
     if not np.isfinite(base_yaw_deg):
         raise ValueError("Base yaw must be finite")
     half_angle = np.deg2rad(base_yaw_deg) / 2
-    base.set("quat", f"{np.cos(half_angle)} 0 0 {np.sin(half_angle)}")
+    # World yaw followed by tilt about the mount's local X axis.
+    tilt = np.deg2rad(base_tilt_deg) / 2
+    c, s = np.cos(half_angle), np.sin(half_angle)
+    ct, st = np.cos(tilt), np.sin(tilt)
+    base.set("quat", f"{c*ct} {c*st} {s*st} {s*ct}")
+    for i, point in enumerate(BASE_TAGS):
+        material = f"base_tag_{i}"
+        ET.SubElement(xml.find("asset"), "material", name=material, emission=".65",
+                      specular="0", rgba=" ".join(map(str, (*tag_color(i), 1))))
+        ET.SubElement(base, "geom", type="cylinder", pos=" ".join(map(str, point)),
+                      size=f"{TAG_RADIUS} .00005", material=material, mass="0", contype="0", conaffinity="0")
     ET.SubElement(wb,"camera",name="preview",pos=".55 -.72 .49",xyaxes=".64 .77 0 -.36 .30 .88",fovy="43")
-    for name, pos, up in [("observer_a", ".0 -.49 .60", "0 .94 .34"),
-                          ("observer_b", ".0 -.04 .60", "0 .94 -.36")]:
-        ET.SubElement(wb,"camera",name=name,pos=pos,xyaxes=f"1 0 0 {up}",fovy="34")
-    # Oblique view along X sees the cube between the jaws during lifts.
-    ET.SubElement(wb,"camera",name="observer_side",pos=".46 -.27 .17",
-                  xyaxes="0 1 0 -.31 0 .95",fovy="50")
+    # Oblique device views; preview is a separate operator-only camera.
+    for name, eye in (("observer_a", [0.22874839, -0.62224164, 0.585]),
+                      ("observer_b", [0.37422274, -0.46067601, 0.585])):
+        eye = np.asarray(eye)
+        back = eye - [0., -.27, .025]
+        back /= np.linalg.norm(back)
+        right = np.cross([0.,0.,1.], back)
+        right /= np.linalg.norm(right)
+        up = np.cross(back, right)
+        ET.SubElement(wb, "camera", name=name, pos=" ".join(map(str, eye)),
+                      xyaxes=" ".join(map(str, np.r_[right,up])), fovy="55")
     if camera_yaw_deg:
         yaw = np.deg2rad(camera_yaw_deg)
         if not np.isfinite(yaw):
@@ -65,7 +108,7 @@ def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.), 
         c, s = np.cos(yaw), np.sin(yaw)
         rot = np.array([[c,-s,0], [s,c,0], [0,0,1]])
         pivot = np.array([0., -.27, 0.])
-        for name in ("preview", "observer_a", "observer_b", "observer_side"):
+        for name in ("preview", "observer_a", "observer_b"):
             cam = wb.find(f"camera[@name='{name}']")
             pos = np.fromstring(cam.get("pos"), sep=" ")
             axes = np.fromstring(cam.get("xyaxes"), sep=" ").reshape(2, 3)
@@ -73,14 +116,17 @@ def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.), 
             cam.set("xyaxes", " ".join(map(str, (axes @ rot.T).ravel())))
     for board,kind in enumerate(("source","target")):
         centre = slot(kind,5)
-        for corner,offset in enumerate(((-.075,-.075),(.075,-.075),(-.075,.075))):
-            i = board*3+corner
+        offsets = [(-.075,-.075),(.075,-.075),(-.075,.075)]
+        if board == 0:
+            offsets.append((.075,.075))
+        for corner,offset in enumerate(offsets):
+            i = 6 if corner == 3 else board*3+corner
             mat = f"board_mark_{i}"
             ET.SubElement(xml.find("asset"),"material",name=mat,emission=".65",specular="0",
                           rgba=" ".join(map(str, (*marker_color(i),1))))
             x,y = centre+offset
-            ET.SubElement(wb,"geom",type="cylinder",pos=f"{x} {y} .001",
-                          size=".005 .001",material=mat,contype="0",conaffinity="0")
+            ET.SubElement(wb,"geom",type="cylinder",pos=f"{x} {y} .00195",
+                          size=".008 .00005",material=mat,contype="0",conaffinity="0")
     for kind in ("source","target"):
         for i in range(1,10):
             x,y=slot(kind,i)
@@ -93,7 +139,9 @@ def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.), 
                 body=ET.SubElement(wb,"body",name=f"cube{i}",pos=f"{x} {y} .012")
                 ET.SubElement(body,"freejoint")
                 ET.SubElement(body,"geom",type="box",size=".012 .012 .012",mass=".014",
-                              friction="1.5 .005 .001",contype="4",conaffinity="7",material=material)
+                              friction="1.5 .005 .001",contype="4",conaffinity="7",rgba=".42 .42 .42 1")
+                ET.SubElement(body, "geom", type="box", pos="0 0 .012", size=".011 .011 .0002",
+                              material=material, mass="0", contype="0", conaffinity="0")
     return mj.MjModel.from_xml_string(ET.tostring(xml,encoding="unicode"))
 
 
@@ -116,6 +164,7 @@ GRIP = Resource("r1-7a", "/33013/0/1")
 STATE = Resource("r1-7a", "/33013/0/2")
 DIMENSIONS = Resource("r1-7a", "/33013/0/3")
 FRAME = Resource("table-observer", "/33001/0/0")
+SECOND_FRAME = Resource("table-observer", "/33001/0/2")
 
 
 class Simulation:
@@ -131,14 +180,18 @@ class Simulation:
         self.recording=False
 
     def read(self,resource):
+        if resource==DIMENSIONS:
+            index = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_TEXT, "factory_profile")
+            start = self.model.text_adr[index]
+            return json.loads(self.model.text_data[start:start+self.model.text_size[index]-1])
         if resource==STATE:
-            return dict(q=self.data.qpos[:7].tolist(),dq=self.data.qvel[:7].tolist(),
+            return dict(timestamp_s=self.data.time,q=self.data.qpos[:7].tolist(),dq=self.data.qvel[:7].tolist(),
                         actuator_tau=self.data.qfrc_actuator[:7].tolist(),
                         finger_positions=self.data.qpos[7:9].tolist())
-        if resource==FRAME:
+        if resource in (FRAME, SECOND_FRAME):
             if self.renderer is None:
                 self.renderer=mj.Renderer(self.model,height=320,width=480)
-            self.renderer.update_scene(self.data,camera="preview")
+            self.renderer.update_scene(self.data,camera="observer_a" if resource == FRAME else "observer_b")
             return self.renderer.render().copy()
         raise KeyError(resource)
 

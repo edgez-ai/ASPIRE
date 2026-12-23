@@ -22,7 +22,7 @@ def base_pose(version):
     return json.loads(config.read_text()) if config and config.exists() else {}
 
 
-def adapt(root, name, candidate, dimensions, yaw=None, offset=None, base_yaw=None):
+def adapt(root, name, candidate, dimensions, yaw=None, offset=None, base_yaw=None, height=None, tilt=None):
     instance = SceneInstance(root, "r1", name)
     previous = instance.active()
     version = instance.begin("versions")
@@ -33,8 +33,11 @@ def adapt(root, name, candidate, dimensions, yaw=None, offset=None, base_yaw=Non
     prior_pose = base_pose(previous)
     offset = prior_pose.get("offset_xy_mm", [0., 0.]) if offset is None else offset
     base_yaw = prior_pose.get("yaw_deg", 0.) if base_yaw is None else base_yaw
-    model = scene(Path("outputs/r1-assets") / REV, calibration, camera_yaw_deg=yaw, base_offset_mm=offset, base_yaw_deg=base_yaw)
-    save(version / "base.json", {"offset_xy_mm": offset, "yaw_deg": base_yaw})
+    height = prior_pose.get("height_mm", 0.) if height is None else height
+    tilt = prior_pose.get("tilt_deg", 0.) if tilt is None else tilt
+    model = scene(Path("outputs/r1-assets") / REV, calibration, camera_yaw_deg=yaw, base_offset_mm=offset, base_yaw_deg=base_yaw,
+                  base_height_mm=height, base_tilt_deg=tilt)
+    save(version / "base.json", {"offset_xy_mm": offset, "yaw_deg": base_yaw, "height_mm": height, "tilt_deg": tilt})
     save(version / "camera.json", {"yaw_deg": yaw})
     save(version / "dimensions.json", calibration)
     origin = candidate or (previous / "skills.json" if previous else None)
@@ -67,7 +70,8 @@ def version_model(version):
     pose = base_pose(version)
     return scene(Path("outputs/r1-assets") / REV, version / "dimensions.json",
                  camera_yaw_deg=camera_yaw(version), base_offset_mm=pose.get("offset_xy_mm", [0., 0.]),
-                 base_yaw_deg=pose.get("yaw_deg", 0.))
+                 base_yaw_deg=pose.get("yaw_deg", 0.), base_height_mm=pose.get("height_mm", 0.),
+                 base_tilt_deg=pose.get("tilt_deg", 0.))
 
 
 def replay(root, name, source, target, rate, seed, video=None):

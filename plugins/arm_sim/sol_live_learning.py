@@ -10,7 +10,7 @@ from r1_observer import ArmObserver, assessment, transfer_origins
 from cap_harness.episode_cost import episode_cost
 from r1_seven import GRIP, REV, TARGET, Simulation, scene, solve
 from sol_transfer_training import (
-    FINGER_COMMAND_MIN, FINGER_COMMAND_MAX, MODEL, ROTATION, TEST, TRAIN, command_schema, execute, pack, teach,
+    FINGER_COMMAND_MIN, FINGER_COMMAND_MAX, MODEL, grasp_rotation, yaw_schema, TEST, TRAIN, command_schema, execute, pack, teach,
 )
 
 
@@ -29,8 +29,13 @@ def observe(observer, source):
 def episode(model, source, target, previous_failure, log, memory):
     from arm_phase_memory import describe
     attempt = uuid4().hex
-    env = Simulation(model)
-    observer = ArmObserver(env)
+    from network_arm import local_devices
+    plant = Simulation(model)
+    try:
+        env, observer = local_devices(plant)
+    except BaseException:
+        plant.close()
+        raise
     actions = []
     peak = 0.0
     history = []
@@ -54,13 +59,21 @@ def episode(model, source, target, previous_failure, log, memory):
             fields = {"commands": {"type": "array", "minItems": 1, "maxItems": 8,
                                    "items": command_schema()},
                       "adopted": {"type": "array", "items": {"type": "string"}}}
+            if phase == "pick":
+                fields["grasp_yaw_deg"] = yaw_schema()
+                prompt += " Select a table-frame jaw yaw for the square cube; consider alternate yaws after IK failure. "
+            else:
+                prompt += f" The grasp yaw stays at {yaw} degrees during placement. "
             reply = ask(prompt + json.dumps([positions, phase, before, bounds, history, previous_failure])
                         + " Retrieved evidence, including unsuccessful actions: " + json.dumps(hits)
                         + " Return adopted IDs only for cases you used, otherwise [].", fields, model=MODEL)
+            if phase == "pick":
+                yaw = reply["grasp_yaw_deg"]
+                rotation = np.array(grasp_rotation(yaw))
             adopted = set(reply["adopted"])
             if not adopted.issubset({hit["id"] for hit in hits}):
                 raise ValueError("Unrecognized experience ID")
-            log.write(json.dumps(dict(scene=query, recalled=[h["id"] for h in hits],
+            log.write(json.dumps(dict(scene=query, grasp_yaw_deg=yaw, recalled=[h["id"] for h in hits],
                                       adopted=sorted(adopted))) + "\n")
             events = []
             try:
@@ -71,7 +84,7 @@ def episode(model, source, target, previous_failure, log, memory):
                     try:
                         if cmd["op"] == "move" and 0 < value <= .15:
                             pos = [*positions[phase][:2], value]
-                            q = solve(env, np.array(pos), np.array(ROTATION))
+                            q = solve(env, np.array(pos), rotation)
                             env.execute(TARGET, dict(enumerate(q)))
                             actions.append(["move", pos])
                         elif cmd["op"] == "fingers" and bounds["finger_travel_m"][0] <= value <= bounds["finger_travel_m"][1]:
@@ -91,7 +104,7 @@ def episode(model, source, target, previous_failure, log, memory):
                 if events[-1]["after"]["object_source"] != "camera":
                     raise Unobserved("No final observation of the target cube")
                 if phase == "pick" and last[2] <= .055:
-                    raise RuntimeError("The camera did not measure a lift")
+                    raise RuntimeError(f"Lift height {last[2]*1000:.2f} mm, required >55 mm; shortfall {(0.055-last[2])*1000:.2f} mm")
                 if phase == "place":
                     outcome = assessment(observer.read(), source, target, peak)
                     if outcome["verdict"] == "uncertain":
@@ -99,7 +112,7 @@ def episode(model, source, target, previous_failure, log, memory):
                     if not outcome["success"]:
                         log.write(json.dumps({"placement_check": outcome}) + "\n")
                         log.flush()
-                        raise RuntimeError("Camera and encoder placement check failed")
+                        raise RuntimeError("Failed postconditions: " + json.dumps(outcome["failed_checks"]))
             except Unobserved:
                 raise
             except (RuntimeError, ValueError) as err:
@@ -110,10 +123,11 @@ def episode(model, source, target, previous_failure, log, memory):
             if memory is not None:
                 memory.review(phase, query, events, True, "Phase postcondition verified",
                               [h for h in hits if h["id"] in adopted], attempt)
-        return {"parameters": positions, "actions": actions}
+        return {"parameters": positions, "actions": actions, "grasp_yaw_deg": yaw}
     finally:
         observer.close()
         env.close()
+        plant.close()
 
 
 def train(out, memory_path, *, model=None, prior_review=None):

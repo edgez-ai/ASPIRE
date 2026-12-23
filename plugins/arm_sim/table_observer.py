@@ -7,9 +7,9 @@ from table_arm import CLOUD, FRAME, VIEW
 
 
 class TableObserver:
-    def __init__(self, model, data, colors):
+    def __init__(self, model, data, colors, *, height=320, width=480):
         self.model, self.data = model, data
-        self.renderer = mujoco.Renderer(model,height=320,width=480)
+        self.renderer = mujoco.Renderer(model,height=height,width=width)
         self.hues = {name:colorsys.rgb_to_hsv(*rgb)[0]*180 for name,rgb in colors.items()}
 
     VIEWS = {"front":(0,-.52,.46), "back":(0,.52,.46), "diagonal":(.29,-.48,.46)}
@@ -29,7 +29,7 @@ class TableObserver:
         self.renderer.update_scene(self.data,camera=name)
         return self.renderer.render().copy()
 
-    def points(self,name):
+    def points(self,name, *, camera_frame=False):
         rgb=self.render(name)
         hsv=cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
         self.renderer.enable_depth_rendering()
@@ -42,7 +42,9 @@ class TableObserver:
         # Fixed workspace cameras use their installation calibration, including
         # when constructing geometry for an otherwise unobserved part of the scene.
         cam = self.model.camera(name)
-        if int(cam.bodyid.item()) == 0:
+        if camera_frame:
+            rotation, translation = np.eye(3), np.zeros(3)
+        elif int(cam.bodyid.item()) == 0:
             rotation = np.empty(9)
             mujoco.mju_quat2Mat(rotation, cam.quat)
             rotation, translation = rotation.reshape(3,3), cam.pos

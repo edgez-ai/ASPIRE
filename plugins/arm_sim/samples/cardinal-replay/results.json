@@ -1,146 +1,121 @@
 {
-  "up": {
-    "base_offset_mm": [
-      0,
-      -20
-    ],
-    "base_yaw_deg": 0,
-    "camera_yaw_deg": 45,
-    "script": "original candidate",
-    "training_passed": false,
-    "replay_success": true,
-    "error": null,
-    "frames": 190,
-    "estimated_training_usd": 0.08689000000000001,
-    "sampled_steps": [
-      {
-        "step": 1,
-        "verdict": "matched"
+  "task": "2 -> 5",
+  "sample_rate": 1,
+  "observation": "two synchronized RGB cameras",
+  "stations": {
+    "up": {
+      "center": {
+        "offset_xy_mm": [
+          0.0,
+          -20.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.072652594060379,
+        "lift_witnessed": true,
+        "placement_verified": true
       },
-      {
-        "step": 2,
-        "verdict": "matched"
+      "forward": {
+        "offset_xy_mm": [
+          0.0,
+          -40.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 4.853866920150652,
+        "lift_witnessed": true,
+        "placement_verified": true
       },
-      {
-        "step": 3,
-        "verdict": "uncertain"
+      "backward": {
+        "offset_xy_mm": [
+          0.0,
+          0.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.0030634815050705,
+        "lift_witnessed": true,
+        "placement_verified": true
       },
-      {
-        "step": 4,
-        "verdict": "matched"
+      "left": {
+        "offset_xy_mm": [
+          20.0,
+          -20.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 4.737060534338902,
+        "lift_witnessed": true,
+        "placement_verified": true
       },
-      {
-        "step": 5,
-        "verdict": "matched"
-      },
-      {
-        "step": 6,
-        "verdict": "matched"
-      },
-      {
-        "step": 7,
-        "verdict": "matched"
-      },
-      {
-        "step": 8,
-        "verdict": "uncertain"
-      },
-      {
-        "step": 9,
-        "verdict": "matched"
+      "right": {
+        "offset_xy_mm": [
+          -20.0,
+          -20.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.021285804824362,
+        "lift_witnessed": true,
+        "placement_verified": true
       }
-    ]
-  },
-  "right": {
-    "base_offset_mm": [
-      250,
-      -270
-    ],
-    "base_yaw_deg": -90,
-    "camera_yaw_deg": 135,
-    "script": "original candidate",
-    "training_passed": false,
-    "replay_success": false,
-    "error": "program execution failed: RuntimeError: IK failed at [ 0.0849994  -0.3199993   0.08999986], err=0.0463",
-    "frames": 12,
-    "estimated_training_usd": 0.029803999999999997,
-    "sampled_steps": [
-      {
-        "step": 1,
-        "verdict": "matched"
+    },
+    "down": {
+      "center": {
+        "offset_xy_mm": [
+          0.0,
+          -520.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.701398517482596,
+        "lift_witnessed": true,
+        "placement_verified": true
+      },
+      "forward": {
+        "offset_xy_mm": [
+          0.0,
+          -500.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.723268558178368,
+        "lift_witnessed": true,
+        "placement_verified": true
+      },
+      "backward": {
+        "offset_xy_mm": [
+          0.0,
+          -540.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.868092169276549,
+        "lift_witnessed": true,
+        "placement_verified": true
+      },
+      "left": {
+        "offset_xy_mm": [
+          -20.0,
+          -520.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.993912371787413,
+        "lift_witnessed": true,
+        "placement_verified": true
+      },
+      "right": {
+        "offset_xy_mm": [
+          20.0,
+          -520.0
+        ],
+        "success": true,
+        "verdict": "positive",
+        "error_mm": 5.805327121090658,
+        "lift_witnessed": true,
+        "placement_verified": true
       }
-    ]
-  },
-  "down": {
-    "base_offset_mm": [
-      0,
-      -520
-    ],
-    "base_yaw_deg": 180,
-    "camera_yaw_deg": -135,
-    "script": "original candidate",
-    "training_passed": false,
-    "replay_success": true,
-    "error": null,
-    "frames": 190,
-    "estimated_training_usd": 0.032934,
-    "sampled_steps": [
-      {
-        "step": 1,
-        "verdict": "matched"
-      },
-      {
-        "step": 2,
-        "verdict": "matched"
-      },
-      {
-        "step": 3,
-        "verdict": "matched"
-      },
-      {
-        "step": 4,
-        "verdict": "matched"
-      },
-      {
-        "step": 5,
-        "verdict": "matched"
-      },
-      {
-        "step": 6,
-        "verdict": "matched"
-      },
-      {
-        "step": 7,
-        "verdict": "matched"
-      },
-      {
-        "step": 8,
-        "verdict": "uncertain"
-      },
-      {
-        "step": 9,
-        "verdict": "matched"
-      }
-    ]
-  },
-  "left": {
-    "base_offset_mm": [
-      -250,
-      -270
-    ],
-    "base_yaw_deg": 90,
-    "camera_yaw_deg": -45,
-    "script": "original candidate",
-    "training_passed": false,
-    "replay_success": false,
-    "error": "program execution failed: RuntimeError: IK failed at [ 0.08500021 -0.32000007  0.0899999 ], err=0.0795",
-    "frames": 12,
-    "estimated_training_usd": 0.028099999999999997,
-    "sampled_steps": [
-      {
-        "step": 1,
-        "verdict": "matched"
-      }
-    ]
+    }
   }
 }

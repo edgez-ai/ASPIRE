@@ -46,7 +46,7 @@
         <Type>String</Type>
         <RangeEnumeration />
         <Units />
-        <Description>JSON schema 1: model_revision, dimensions with segment_lengths_mm, dex1_scale and tcp_offset_mm.</Description>
+        <Description>JSON schema 2: model_revision, base_tag_centers_m in base frame, dimensions with segment_lengths_mm, dex1_scale and tcp_offset_mm.</Description>
       </Item>
     </Resources>
     <Description2 />

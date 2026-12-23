@@ -159,8 +159,7 @@ without the script verdict and runs after training; its calls are additional.
 
 ### Geometry reconstructed from observations
 
-The live R1 transfer and saved-skill execution paths use fixed calibrated RGB-D
-cameras to locate six board markers and colour-coded cubes. Grid centres are
+The live R1 transfer and saved-skill paths use two fixed RGB cameras. Each estimates its pose from four visible source-board fiducials. Matching image points from synchronized views triangulate the board markers, base tags and cube-top squares. Missing or substantially occluded cube marks return unknown. Grid centres are
 interpolated from observed markers. Tool position comes from forward kinematics
 on joint encoders. While a cube is occluded, the tracker can propagate a recent
 camera anchor for up to two simulation seconds under a fixed-orientation,
@@ -212,15 +211,16 @@ python -m cap_harness.task_plugins run r1 run plugins/arm_sim/samples/sampled-re
 | arm `/33013/0/0` | Execute | 参数 0–6 为 R1 J1–J7 的绝对位置，弧度，沿标定模型的正方向。 |
 | arm `/33013/0/1` | Execute | 参数 0 为 Dex1 单侧滑轨目标行程，米。 |
 | arm `/33013/0/2` | Read String | JSON，`q` 为七个实测关节角，`finger_positions` 为两个实测滑轨位置。仿真端另提供 `dq` 和 `actuator_tau`。 |
-| arm `/33013/0/3` | Read String | 运动学标定 JSON：`schema=1`、`model_revision` 和 `dimensions`（八段长度 mm、夹爪比例、TCP 偏移 mm）。 |
-| camera `/33001/0/0` | Read Opaque | 当前 JPEG 预览。 |
-| camera `/33001/0/1` | Read String | JSON，`markers_m` 的键 0–2、3–5 分别代表两个板的三个基准点，次序为原点、列方向端点、行方向端点。`cubes_m` 按物体 ID 1–9 排列，未知位置为 null。所有点为标定工作台系下的三维坐标，单位米。 |
+| arm `/33013/0/3` | Read String | 运动学标定 JSON：`schema=2`、`model_revision` 、底座标记在设备系中的坐标 `base_tag_centers_m` 和 `dimensions`（八段长度 mm、夹爪比例、TCP 偏移 mm）。 |
+| camera `/33001/0/0` | Read Opaque | 第一台相机的 JPEG 预览。 |
+| camera `/33001/0/2` | Read Opaque | 第二台相机的 JPEG 预览。 |
+| camera `/33001/0/1` | Read String | JSON，`markers_m` 的键 0–2、3–5 分别代表两个板的三个基准点，次序为原点、列方向端点、行方向端点。`cubes_m` 按物体 ID 1–9 排列，未知位置为 null。另含相机实测的三个底座标记 `base_tags_m`。所有点为源板坐标系下的三维坐标，单位米。 |
 
-真机驱动负责本地限位和动作执行；每次 Execute 在动作结束后返回 Changed，失败返回错误。脚本按此顺序读取新的观测，假定两端点在同一工位、共用标定坐标系，且回放期间由一个控制方操作。真机 RGB-D 或视觉网关需从实际画面生成上述观测值。端点命名、网络注册、资源数据类型、几何标定和动作完成语义都要匹配；可用 `run --dimensions <文件>` 加载本机的 R1 尺寸与 TCP 标定。主机使用该模型计算 IK/FK。首次对接可先读取两个端点的状态和标记资源核对。
+真机驱动负责本地限位和动作执行；每次 Execute 在动作结束后返回 Changed，失败返回错误。脚本按此顺序读取新的观测，假定两端点在同一工位、共用标定坐标系，且回放期间由一个控制方操作。真机双 RGB 视觉网关需从实际画面生成上述观测值。端点命名、网络注册、资源数据类型、几何标定和动作完成语义都要匹配；主机从设备读取尺寸与 TCP 标定，结合相机实测的底座标记计算 IK/FK。首次对接可先读取两个端点的状态和标记资源核对。
 
 自带的仿真客户端采用本机回环 CoAP NoSec，支持注册、续约、注销及上述单资源 Read/Execute。实际部署的设备连接及凭据由目标 LwM2M 服务器配置。网络模式目前覆盖已学脚本的回放；示教和录屏仍使用进程内仿真。
 
-仿真端默认采用插件自带的 `r1_dimensions.json`。以 `simulate-client --dimensions <文件>` 启动时，端点公布实际用于建模的完整标定。网络回放在首个动作前读取该资源。缺少有效标定会终止启动；显式指定 `run --dimensions <文件>` 则使用本地标定覆盖端点发现。
+仿真端默认采用插件自带的 `r1_dimensions.json`。以 `simulate-client --dimensions <文件>` 启动时，端点公布实际用于建模的完整标定。网络回放在首个动作前读取该资源。缺少有效标定会终止启动。网络模式只接受端点提供的标定。
 
 ## 每个模拟工位独立适配
 
@@ -233,23 +233,18 @@ python -m cap_harness.task_plugins run r1 replay-instance bench-a --source 2 --t
 
 可用 `--store` 指定根目录。每个实例保留尺寸快照、开发和验证观测，以及带版本引用的回放记录。可用 `adapt-instance --dimensions FILE` 改变工位尺寸；同一实例再次适配时默认沿用其活动版本的尺寸。相机重装后可显式分配新实例 ID。此入口目前使用本地仿真，实例 ID 由操作者指定。
 
-工位可通过 `adapt-instance --base-offset-mm X Y` 配置底座在工作台坐标系中的水平平移，单位毫米。`--camera-yaw-deg` 单独设置相机组绕工作台中心的视角变化。两者各自保存到实例版本，回放自动加载。既有版本缺少底座配置时使用原始安装位置。此实验使用给定的底座安装标定。
+工位可通过 `adapt-instance --base-offset-mm X Y` 配置底座在工作台坐标系中的水平平移，单位毫米。`--camera-yaw-deg` 单独设置相机组绕工作台中心的视角变化。两者各自保存到实例版本，回放自动加载。既有版本缺少底座配置时使用原始安装位置。安装位移只用于布置模拟设备。控制器使用视觉标记估计底座相对源板的位姿。
 
-### 工作台四侧学习与回放
+### 上、下工位的平移范围
 
-从工作台中心看，上为 +Y、右为 +X。四个底座与中心相距 250 mm，朝向中心。臂长、任务、审议模型与验收条件共用，底座和相机位姿见 [布局文件](cardinal_layouts.json)。相机组绕工作台中心按 90° 间隔布置。
-
-从仓库根目录为四组分别运行以下实验。每个实例有独立经验和训练记录，重新运行请指定新的输出目录。
+上、下两处底座朝向台心，基准位置距中心 250 mm。每处沿自身前后、左右两个方向各允许 ±20 mm，范围见 [布局文件](cardinal_layouts.json)。正前指向台心，正右按面朝台心确定。平移只改变底座位置，基准安装角和相机角度保持不变。
 
 ```powershell
 $env:PYTHONPATH = "src"
-foreach ($side in "up","right","down","left") {
-    python plugins/arm_sim/cardinal_study.py $side outputs/cardinal-study
-}
+python plugins/arm_sim/cardinal_study.py up outputs/station-study --forward-mm 20
+python plugins/arm_sim/cardinal_study.py down outputs/station-study --right-mm -20
 ```
 
-[四工位回放对照](samples/cardinal-replay/comparison.mp4)显示源格 2 到目标格 5 的相同任务；某格停止后保持最后一帧。此次四个实例均未通过完整训练验收，视频使用原候选脚本，上、下完成，左、右因逆运动学求解失败停止。[逐工位结果](samples/cardinal-replay/results.json)
+[上工位基准回放](samples/cardinal-replay/up.mp4) · [下工位基准回放](samples/cardinal-replay/down.mp4) · [中心和四个边界中点的回放结果](samples/cardinal-replay/results.json)。录像使用与主观测相同的斜视 RGB 画面；定位使用两个斜视 RGB 视角。两台相机分别标定，用同一时刻的图像重建标记位置。底座装配位移仅用于生成仿真工位。格板与相机在每次回放中保持静止，移动后应重新开始标定。视频中的对勾、叉和问号分别表示抽查通过、发现偏差和证据不足。
 
-回放视频在每次实际抽查结束后短暂停留，右上角的 CHECK 数字是动作序号。绿色对勾表示通过，红色叉表示确认偏差，黄色问号表示证据不足。未抽查的动作不显示标记。同屏回放底部另列终局结果。
-
-四侧对照录像使用统一俯视镜头：工作台 +X 在画面右侧，+Y 在上方。训练和抽查的 RGB-D 相机仍使用各工位配置的视角。
+七轴方块技能可在示范和脚本归纳时选择工作台坐标系的 `grasp_yaw_deg`（0、90、−90、180 度）。工具始终从上方接近，一次搬运沿用同一水平朝向；已有脚本未声明角度时按 0 度回放。学习动作与离线执行使用同一旋转转换。

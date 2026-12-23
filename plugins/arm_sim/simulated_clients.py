@@ -13,7 +13,7 @@ import cv2
 from network_arm import LANDMARKS
 from r1_dimensions import load_dimensions
 from r1_observer import ArmObserver
-from r1_seven import DIMENSIONS, FRAME, GRIP, REV, STATE, TARGET, Simulation, scene
+from r1_seven import DIMENSIONS, FRAME, SECOND_FRAME, GRIP, REV, STATE, TARGET, Simulation, scene
 
 
 class Read(resource.Resource):
@@ -107,8 +107,8 @@ async def serve(server, arm_name, camera_name, dimensions=None):
     sim = Simulation(scene(Path("outputs/r1-assets") / REV, calibration))
     observer = ArmObserver(sim)
 
-    def jpeg():
-        ok, data = cv2.imencode(".jpg", cv2.cvtColor(sim.read(FRAME), cv2.COLOR_RGB2BGR))
+    def jpeg(resource):
+        ok, data = cv2.imencode(".jpg", cv2.cvtColor(sim.read(resource), cv2.COLOR_RGB2BGR))
         if not ok:
             raise RuntimeError("Camera encoding failed")
         return data.tobytes()
@@ -116,8 +116,10 @@ async def serve(server, arm_name, camera_name, dimensions=None):
     arm = {TARGET.path: Execute(lambda a: sim.execute(TARGET, a), set(range(7))),
            GRIP.path: Execute(lambda a: sim.execute(GRIP, a), {0}),
            STATE.path: Read(lambda: sim.read(STATE)),
-           DIMENSIONS.path: Read(lambda: dict(schema=1, model_revision=REV, dimensions=calibration))}
-    camera = {FRAME.path: Read(jpeg, binary=True), LANDMARKS.path: Read(observer.landmarks)}
+           DIMENSIONS.path: Read(lambda: sim.read(DIMENSIONS))}
+    camera = {FRAME.path: Read(lambda: jpeg(FRAME), binary=True),
+              SECOND_FRAME.path: Read(lambda: jpeg(SECOND_FRAME), binary=True),
+              LANDMARKS.path: Read(observer.landmarks)}
     try:
         async with AsyncExitStack() as stack:
             renewals = []

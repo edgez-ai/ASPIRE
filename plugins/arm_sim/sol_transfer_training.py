@@ -12,7 +12,7 @@ from cap_harness.episode_cost import episode_cost
 from cap_harness.registry import ToolRegistry
 from cap_harness.runtime import ProgramExecutor
 from cap_harness.parameterized_skill import learn_steps
-from r1_seven import FRAME, GRIP, REV, TARGET, Simulation, placement_ok, save_video, scene, slot, solve
+from r1_seven import FRAME, GRIP, REV, STATE, TARGET, Simulation, placement_ok, save_video, scene, slot, solve
 from r1_transfer_skill import extract, finger_step, waypoint_step
 
 MODEL = "gpt-6.2-sol"
@@ -26,6 +26,21 @@ def origin(region, index):
     return [*slot(region, index).tolist(), 0.0]
 
 
+GRASP_YAWS = (0, 90, -90, 180)
+
+
+def yaw_schema():
+    return {"type": "integer", "enum": list(GRASP_YAWS)}
+
+
+def grasp_rotation(yaw):
+    """Rotate the parallel jaws about table Z, keeping the tool pointing down."""
+    if type(yaw) not in (int, float) or yaw not in GRASP_YAWS:
+        raise ValueError(f"Unsupported square-cube grasp yaw: {yaw}")
+    c, s = np.cos(np.deg2rad(yaw)), np.sin(np.deg2rad(yaw))
+    return (np.array([[c,-s,0], [s,c,0], [0,0,1]]) @ ROTATION).tolist()
+
+
 def command_schema():
     return {"type": "object", "additionalProperties": False,
                "properties": {"op": {"type": "string", "enum": ["move", "fingers"]},
@@ -36,11 +51,12 @@ def teach(demos, review=None):
     from cap_harness.model_client import ask
 
     fields = {name: {"type": "array", "items": command_schema()} for name in ("pick", "place")}
+    fields["grasp_yaw_deg"] = yaw_schema()
     return ask("Infer two reusable ordered subskills from these successful R1 episodes. "
                "Each subskill takes its own table position. A move goes to its position's XY "
                "and value is absolute tool height in metres; fingers sets slide travel in metres. "
                "Use the observed values and order, including approach, lift and retreat. "
-               "Return pick and place separately. Demonstrations: " + json.dumps(demos)
+               "Return pick and place separately and the demonstrated table-frame grasp_yaw_deg. Demonstrations: " + json.dumps(demos)
                + (" Revise the previous proposal using its development outcomes: " + json.dumps(review) if review else ""),
                fields, model=MODEL)
 
@@ -67,12 +83,26 @@ def audit_frame(rgb, sample):
     return frame
 
 
-def execute(model, bundle, source, target, video=None, *, audit_probability=.25, audit_seed=None, devices=None):
+def execute(model, bundle, source, target, video=None, *, audit_probability=.25, audit_seed=None, devices=None, diagnose_hold=False):
+    if diagnose_hold and devices is not None:
+        raise ValueError("Hold diagnostics require the local simulator")
+    rotation = grasp_rotation(bundle.get("grasp_yaw_deg", 0))
     audit = ExecutionAudit(audit_probability, audit_seed)
     if devices is None:
-        env = Simulation(model)
-        env.recording = video is not None
-        observer = ArmObserver(env)
+        from network_arm import local_devices
+        plant = Simulation(model)
+        plant.recording = video is not None
+        try:
+            env, observer = local_devices(plant)
+        except ValueError as err:
+            if video:
+                save_video([plant.read(FRAME)] * 12, video)
+            plant.close()
+            return dict(source=source, target=target, success=False, verdict="uncertain",
+                        placement_verified=None, lift_witnessed=False, error_mm=None, audit=audit.report(),
+                        calls=[], frames=12 if video else 0, error=str(err),
+                        chatgpt_cost={"calls":0, "estimated_usd":0.0})
+
     else:
         env, observer = devices
     peak = None
@@ -108,13 +138,31 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
             return ("uncertain" if point is None else "matched"), measured
 
         def check():
+            nonlocal peak
             try:
                 audit.after_action(dict(tool=tool, cube=cube, closed=closed), observer.read, compare)
+            except RuntimeError:
+                sample = audit.samples[-1] if audit.samples else None
+                if diagnose_hold and sample and sample["step"] == audit.steps and sample["verdict"] == "deviation":
+                    # Preserve the original stop. Advance physics with the same motor targets.
+                    sample["encoders_at_stop"] = env.read(STATE)
+                    peak_at_stop = peak
+                    start = plant.data.time
+                    readings = []
+                    for delay in (.1, .3, 1.0):
+                        while plant.data.time - start < delay:
+                            plant.advance()
+                        verdict, measured = compare(sample["expected"], observer.read())
+                        readings.append(dict(elapsed_s=plant.data.time-start, verdict=verdict,
+                                             measured=measured, encoders=env.read(STATE)))
+                    peak = peak_at_stop
+                    sample["hold_readings"] = readings
+                raise
             finally:
                 if video and audit.samples and audit.samples[-1]["step"] == audit.steps:
                     # Hold the post-action frame for 0.56 s, including a stop on deviation.
                     marked = audit_frame(env.read(FRAME), audit.samples[-1])
-                    env.frames.extend([marked] * 7)
+                    plant.frames.extend([marked] * 7)
 
         @reg.register(name="move_tool", layer="atomic", capability="motion", public=True)
         def move_tool(position, rotation):
@@ -138,7 +186,7 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
             for item in bundle["skills"][name]:
                 value = item["value"]
                 if item["op"] == "move" and 0 < value <= .15:
-                    steps.append(waypoint_step({"parameter": "origin", "offset": [0, 0, value]}, ROTATION))
+                    steps.append(waypoint_step({"parameter": "origin", "offset": [0, 0, value]}, rotation))
                 elif item["op"] == "fingers" and FINGER_COMMAND_MIN <= value <= FINGER_COMMAND_MAX:
                     steps.append(finger_step(value))
                 else:
@@ -150,7 +198,7 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
         except ValueError as err:
             result = assessment(observer.read(), source, target, None)
             return dict(source=source, target=target, **result, calls=[], error=str(err),
-                        frames=0, observation_source="rgbd+encoders", chatgpt_cost={"calls":0,"estimated_usd":0.0})
+                        frames=0, observation_source="stereo_rgb+encoders", chatgpt_cost={"calls":0,"estimated_usd":0.0})
 
         initial = observer.read()
         cube = initial["cubes_m"][source-1]
@@ -168,15 +216,17 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
         result.update(placement_verified=placed, lift_witnessed=lift_seen, audit=audit.report())
         if not execution.ok:
             result.update(success=False, verdict="negative")
-        if video and env.frames:
-            save_video(env.frames, video)
-        return dict(chatgpt_cost={"calls":0,"estimated_usd":0.0}, source=source, target=target, **result, peak_m=peak, observation_source="rgbd+encoders",
+        if video and plant.frames:
+            save_video(plant.frames, video)
+        return dict(chatgpt_cost={"calls":0,"estimated_usd":0.0}, source=source, target=target, **result, peak_m=peak, observation_source="stereo_rgb+encoders",
                     initial_observation=initial, final_observation=final,
-                    frames=len(env.frames), calls=[c.tool for c in execution.calls],
+                    frames=len(plant.frames) if devices is None else 0, calls=[c.tool for c in execution.calls],
                     error=None if execution.ok else execution.error.message)
     finally:
         observer.close()
         env.close()
+        if devices is None:
+            plant.close()
 
 
 def pack(policy, demos):
@@ -184,7 +234,8 @@ def pack(policy, demos):
         {"parameters": d["parameters"], "steps": [
             {"capability": name, "arguments": {"origin": d["parameters"][name]}}
             for name in ("pick", "place")]} for d in demos])
-    return {"model": MODEL, "skills": policy, "transfer": composition}
+    return {"model": MODEL, "skills": {k: policy[k] for k in ("pick", "place")},
+            "grasp_yaw_deg": policy.get("grasp_yaw_deg", 0), "transfer": composition}
 
 
 if __name__ == "__main__":
@@ -203,6 +254,7 @@ if __name__ == "__main__":
     run.add_argument("--video", type=Path)
     add_sampling_argument(run, default=.25)
     run.add_argument("--audit-seed", type=int)
+    run.add_argument("--diagnose-hold", action="store_true", help="On deviation, log a stationary one-second simulation hold and stop")
     run.add_argument("--dimensions", type=Path, help="Local R1 kinematic calibration JSON")
     run.add_argument("--leshan-url", help="Leshan 1.x management server base URL")
     run.add_argument("--arm-endpoint", default="aspire-sim-arm")
@@ -220,6 +272,8 @@ if __name__ == "__main__":
     adapt.add_argument("--candidate", type=Path)
     adapt.add_argument("--dimensions", type=Path)
     adapt.add_argument("--camera-yaw-deg", type=float)
+    adapt.add_argument("--base-height-mm", type=float)
+    adapt.add_argument("--base-tilt-deg", type=float)
     adapt.add_argument("--base-yaw-deg", type=float)
     adapt.add_argument("--base-offset-mm", nargs=2, type=float, metavar=("X", "Y"))
     replay.add_argument("--video", type=Path)
@@ -231,7 +285,7 @@ if __name__ == "__main__":
     if args.mode in ("adapt-instance", "replay-instance"):
         import instance_skills
         if args.mode == "adapt-instance":
-            passed = instance_skills.adapt(args.store, args.instance, args.candidate, args.dimensions, args.camera_yaw_deg, args.base_offset_mm, args.base_yaw_deg)
+            passed = instance_skills.adapt(args.store, args.instance, args.candidate, args.dimensions, args.camera_yaw_deg, args.base_offset_mm, args.base_yaw_deg, args.base_height_mm, args.base_tilt_deg)
         else:
             passed = instance_skills.replay(args.store, args.instance, args.source, args.target,
                                             args.observation_sample_rate, args.audit_seed, args.video)
@@ -261,7 +315,7 @@ if __name__ == "__main__":
         else:
             model = scene(assets, args.dimensions)
         result = execute(model, bundle, args.source, args.target, args.video,
-                         audit_probability=args.observation_sample_rate, audit_seed=args.audit_seed, devices=devices)
+                         audit_probability=args.observation_sample_rate, audit_seed=args.audit_seed, devices=devices, diagnose_hold=args.diagnose_hold)
         print(json.dumps(result))
         passed = result["success"]
     raise SystemExit(0 if passed else 1)

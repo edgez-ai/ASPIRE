@@ -1,7 +1,7 @@
-"""Calibrated RGB-D and joint-encoder observations for the seven-axis example."""
-import mujoco as mj
+"""Two-view RGB and joint-encoder observations for the seven-axis example."""
+import cv2
 import numpy as np
-from r1_seven import STATE, cube_color, marker_color
+from r1_seven import cube_color, marker_color, tag_color
 from table_observer import TableObserver
 
 
@@ -55,58 +55,80 @@ class ArmObserver:
     def __init__(self, env):
         self.env = env
         colors = {i:cube_color(i) for i in range(1,10)}
-        colors.update({f"mark{i}":marker_color(i) for i in range(6)})
-        self.camera = TableObserver(env.model, env.data, colors)
-        self.markers = {}
-        self.tracker = ObjectTracks()
-        self.last_time = None
-        self.snapshot = None
-        self.fk = mj.MjData(env.model)
+        colors.update({f"mark{i}":marker_color(i) for i in range(7)})
+        colors.update({f'tag{i}':tag_color(i) for i in range(3)})
+        self.camera = TableObserver(env.model, env.data, colors, width=960, height=640)
+        self.poses = {}
+        self.board_markers = {}
+        self.areas = {}
+        self.views = ("observer_a", "observer_b")
 
-    def read(self):
-        if self.last_time == self.env.data.time:
-            return self.snapshot
-        enc = self.env.read(STATE)
-        self.fk.qpos[:7] = enc["q"]
-        mj.mj_forward(self.env.model,self.fk)
-        landmarks = self.landmarks()
-        cubes = landmarks["cubes_m"]
-        grids = board_grids(landmarks["markers_m"])
-        self.last_time = self.env.data.time
-        tool = self.fk.site("grasp_tcp").xpos.tolist()
-        tracks = self.tracker.update(self.last_time, tool, enc["finger_positions"], cubes)
-        self.snapshot = dict(grids=grids,tracks=tracks,tool_xyz=tool,
-                    finger_positions=enc["finger_positions"], cubes_m=cubes)
-        return self.snapshot
+    def read_view(self, name):
+        image = self.camera.render(name)
+        height, width = image.shape[:2]
+        focal = .5 * height / np.tan(np.deg2rad(self.env.model.camera(name).fovy.item()) / 2)
+        intrinsic = np.array([[focal,0,(width-1)/2],[0,focal,(height-1)/2],[0,0,1.]])
+        hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)
+        hue = hsv[:,:,0].astype(float)
+        colored = (hsv[:,:,1] > 145) & (hsv[:,:,2] > 50)
+        centers = {}
+        self.areas[name] = {}
+        for key, target in self.camera.hues.items():
+            delta = np.abs(hue-target)
+            saturated = hsv[:,:,1] > (222 if key in ("mark4","mark5") else 145)
+            mask = (colored & saturated & (np.minimum(delta,180-delta) < 2.4)).astype(np.uint8)
+            contours, _ = cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+            if contours:
+                outline = max(contours,key=cv2.contourArea)
+                moments = cv2.moments(outline)
+                if moments["m00"] >= 5:
+                    self.areas[name][key] = moments["m00"]
+                    centers[key] = np.array([moments["m10"],moments["m01"]])/moments["m00"]
+        corners = ["mark0","mark1","mark2","mark6"]
+        if name not in self.poses and all(key in centers for key in corners):
+            xyz = np.array([[0,0,.002],[.15,0,.002],[0,.15,.002],[.15,.15,.002]])
+            uv = np.array([centers[key] for key in corners])
+            ok, rv, t = cv2.solvePnP(xyz,uv,intrinsic,None,flags=cv2.SOLVEPNP_IPPE)
+            if ok:
+                rot = cv2.Rodrigues(rv)[0]
+                projected = cv2.projectPoints(xyz,rv,t,intrinsic,None)[0][:,0,:]
+                if (np.max(np.linalg.norm(projected-uv,axis=1)) < 1.5
+                        and (-rot.T@t)[2,0] > 0):
+                    self.poses[name] = intrinsic @ np.column_stack((rot,t))
+        return centers
 
     def landmarks(self):
-        clouds = [self.camera.points(view) for view in ("observer_a","observer_b","observer_side")]
-        for i in range(6):
-            key = f"mark{i}"
-            samples = [cloud[key] for cloud in clouds[:2] if key in cloud]
-            if samples:
-                xyz = np.concatenate(samples)
-                surface = xyz[(xyz[:,2] > .0016) & (xyz[:,2] < .0024)]
-                if len(surface) >= 8:
-                    self.markers[i] = np.median(surface,axis=0)
-        cubes = []
-        for i in range(1,10):
-            observed = [c[i] for c in clouds if i in c]
-            if not observed:
-                cubes.append(None)
-                continue
-            points = np.concatenate(observed)
-            # Workstation bounds reject unrelated background pixels of a similar hue.
-            points = points[(abs(points[:,0]) < .19) & (abs(points[:,1]+.27) < .16)
-                            & (points[:,2] > .003) & (points[:,2] < .24)]
-            if len(points) < 8:
-                cubes.append(None)
-                continue
-            roof = np.quantile(points[:,2], .98)
-            xyz = (np.quantile(points,.01,axis=0)+np.quantile(points,.99,axis=0))/2
-            xyz[2] = roof-.012
-            cubes.append(xyz.tolist())
-        return dict(markers_m={str(i): p.tolist() for i, p in self.markers.items()}, cubes_m=cubes)
+        left,right = [self.read_view(name) for name in self.views]
+        measured = {}
+        if all(name in self.poses for name in self.views):
+            a,b = [self.poses[name] for name in self.views]
+            for key in left.keys() & right.keys():
+                h = cv2.triangulatePoints(a,b,left[key][:,None],right[key][:,None])[:,0]
+                if abs(h[3]) < 1e-8:
+                    continue
+                xyz = h/h[3]
+                u,v = a@xyz,b@xyz
+                if (min(u[2],v[2]) > 0 and
+                    max(np.linalg.norm(u[:2]/u[2]-left[key]), np.linalg.norm(v[:2]/v[2]-right[key])) < 4):
+                    if isinstance(key, int):
+                        corners = np.array([[-.011,-.011,0],[.011,-.011,0],[.011,.011,0],[-.011,.011,0]])
+                        square = np.c_[corners+xyz[:3],np.ones(4)].T
+                        complete = True
+                        for view, projection in zip(self.views,(a,b)):
+                            quad = projection@square
+                            uv = (quad[:2]/quad[2]).T.astype(np.float32)
+                            if self.areas[view][key] < .65 * cv2.contourArea(uv):
+                                complete = False
+                        if not complete:
+                            continue
+                    measured[key] = xyz[:3]
+        tags = {str(i): measured[f"tag{i}"].tolist() for i in range(3) if f"tag{i}" in measured}
+        markers = {str(i): measured[f"mark{i}"].tolist() for i in range(6) if f"mark{i}" in measured}
+        # Boards and camera mounts are fixed during a replay. Retain the last
+        # triangulated board markers while the moving gripper occludes them.
+        self.board_markers.update(markers)
+        cubes = [(measured[i]-[0,0,.0122]).tolist() if i in measured else None for i in range(1,10)]
+        return dict(base_tags_m=tags, markers_m=self.board_markers.copy(), cubes_m=cubes)
 
     def close(self):
         self.camera.close()
@@ -126,7 +148,20 @@ def assessment(obs, source, target, peak, *, require_lift=True):
     success = (not uncertain and (not require_lift or peak > .055) and min(obs["finger_positions"]) > -.002
                and obs["tool_xyz"][2] > .055 and all(np.linalg.norm(np.subtract(p,q)) <= .008
                                                        for p,q in zip(cubes,expected)))
-    return dict(success=bool(success), verdict="uncertain" if uncertain else "positive" if success else "negative",
+    failed = []
+    def check(name, value, limit, minimum):
+        if value is None or (value <= limit if minimum else value > limit):
+            failed.append(dict(check=name, measured_mm=None if value is None else 1000*value,
+                               threshold_mm=1000*limit, required=">" if minimum else "<=",
+                               gap_mm=None if value is None else 1000*abs(value-limit)))
+    if require_lift:
+        check("lift", peak, .055, True)
+    check("retract", obs["tool_xyz"][2], .055, True)
+    check("release", min(obs["finger_positions"]), -.002, True)
+    for i, (actual, goal) in enumerate(zip(cubes, expected), start=1):
+        err = None if actual is None or goal is None else float(np.linalg.norm(np.subtract(actual, goal)))
+        check(f"cube_{i}_placement", err, .008, False)
+    return dict(success=bool(success), failed_checks=failed, verdict="uncertain" if uncertain else "positive" if success else "negative",
                 measurements=dict(peak_m=peak, fingers_m=obs["finger_positions"], tool_height_m=obs["tool_xyz"][2],
                                   cubes_m=cubes, expected_m=expected),
                 error_mm=None if cubes[source-1] is None or expected[0] is None else float(

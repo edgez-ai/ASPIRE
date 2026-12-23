@@ -1,10 +1,14 @@
-"""Network bindings for the R1 joint controller and the independent RGB-D endpoint."""
+"""Network bindings for the R1 joint controller and the independent camera endpoint."""
+from pathlib import Path
+from time import monotonic
+
 import mujoco as mj
 import numpy as np
 
 from cap_harness.leshan_transport import LeshanTransport
 from cap_harness.resource_environment import Resource
-from r1_observer import board_grids
+from r1_observer import ArmObserver, ObjectTracks, board_grids
+from observed_registration import register
 from r1_dimensions import validate_dimensions
 from r1_seven import DIMENSIONS, FRAME, REV, STATE, scene
 
@@ -16,20 +20,57 @@ class RemoteArm(LeshanTransport):
         if arm == camera:
             raise ValueError("Arm and camera must have distinct endpoint names")
         super().__init__(base_url, {STATE.endpoint: arm, FRAME.endpoint: camera})
-        if dimensions is None:
-            profile = self.read(DIMENSIONS)
-            if (not isinstance(profile, dict) or profile.get("schema") != 1
-                    or profile.get("model_revision") != REV):
-                raise ValueError("Incompatible endpoint kinematic model or calibration schema")
-            dimensions = validate_dimensions(profile.get("dimensions"))
-        self.model = scene(assets, dimensions)  # IK/FK using the selected calibration
+        self.model = observed_model(self.read, assets, dimensions)
         self.frames = []
+
+
+def observed_model(read, assets, dimensions=None):
+    profile = read(DIMENSIONS)
+    if profile.get("schema") != 2 or profile.get("model_revision") != REV:
+        raise ValueError("Expected R1 calibration with factory base-tag geometry")
+    if dimensions is not None:
+        raise ValueError("Replay obtains dimensions from the arm endpoint")
+    model = scene(assets, validate_dimensions(profile["dimensions"]), kinematics_only=True)
+    observed = read(LANDMARKS).get("base_tags_m", {})
+    if not all(str(i) in observed for i in range(3)):
+        raise ValueError("Cannot localize base: three camera-observed tags required")
+    rotation, translation = register(profile["base_tag_centers_m"], [observed[str(i)] for i in range(3)])
+    base = model.body("base_link")
+    base.pos[:] = translation
+    mj.mju_mat2Quat(base.quat, rotation.ravel())
+    return model
+
+
+class LocalArm:
+    """Same resource interface as Leshan, with an independent controller model."""
+    def __init__(self, plant, camera):
+        def read(resource):
+            return camera.landmarks() if resource == LANDMARKS else plant.read(resource)
+        self.read = read
+        self.execute = plant.execute
+        self.model = observed_model(read, Path("outputs/r1-assets") / REV)
+
+    def close(self):
+        pass
+
+
+def local_devices(plant):
+    camera = ArmObserver(plant)
+    try:
+        arm = LocalArm(plant, camera)
+    except BaseException:
+        camera.close()
+        raise
+    observer = RemoteObserver(arm)
+    observer.close = camera.close
+    return arm, observer
 
 
 class RemoteObserver:
     def __init__(self, arm):
         self.arm = arm
         self.fk = mj.MjData(arm.model)
+        self.tracker = ObjectTracks()
 
     def read(self):
         landmarks = self.arm.read(LANDMARKS)
@@ -48,7 +89,9 @@ class RemoteObserver:
             raise ValueError("Invalid observed position in table coordinates")
         self.fk.qpos[:7] = joints
         mj.mj_forward(self.arm.model, self.fk)
-        return dict(cubes_m=cubes, grids=board_grids(landmarks["markers_m"]),
+        tool = self.fk.site("grasp_tcp").xpos.tolist()
+        tracks = self.tracker.update(state.get("timestamp_s", monotonic()), tool, fingers, cubes)
+        return dict(tracks=tracks, cubes_m=cubes, grids=board_grids(landmarks["markers_m"]),
                     finger_positions=state["finger_positions"],
                     tool_xyz=self.fk.site("grasp_tcp").xpos.tolist())
 

@@ -1,6 +1,20 @@
 {
-  "up":    {"base_offset_mm": [0, -20],     "base_yaw_deg": 0,    "camera_yaw_deg": 45},
-  "right": {"base_offset_mm": [250, -270],  "base_yaw_deg": -90,  "camera_yaw_deg": 135},
-  "down":  {"base_offset_mm": [0, -520],    "base_yaw_deg": 180,  "camera_yaw_deg": -135},
-  "left":  {"base_offset_mm": [-250, -270], "base_yaw_deg": 90,   "camera_yaw_deg": -45}
+  "up": {
+    "base_offset_mm": [
+      0,
+      -20
+    ],
+    "base_yaw_deg": 0,
+    "camera_yaw_deg": 45,
+    "travel_limit_mm": 20
+  },
+  "down": {
+    "base_offset_mm": [
+      0,
+      -520
+    ],
+    "base_yaw_deg": 180,
+    "camera_yaw_deg": 57,
+    "travel_limit_mm": 20
+  }
 }
