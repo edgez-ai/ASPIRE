@@ -1,0 +1,49 @@
+{
+  "train_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "source": 3,
+  "target": 7,
+  "dimensions": {
+    "segment_lengths_mm": {
+      "base_link": 69.0,
+      "Link1": 46.9,
+      "Link2": 108.605796414,
+      "Link3": 87.625492552,
+      "Link4": 126.827486473,
+      "Link5": 107.202285449,
+      "Link6": 10.0,
+      "Link7": 47.736
+    },
+    "dex1_scale": 1.0,
+    "tcp_offset_mm": [
+      131,
+      0,
+      0
+    ]
+  },
+  "tests": [
+    {
+      "seed": 101,
+      "steps": 9,
+      "error_mm": 5.387083056342702,
+      "frames": 127
+    },
+    {
+      "seed": 102,
+      "steps": 9,
+      "error_mm": 5.387137299395531,
+      "frames": 127
+    },
+    {
+      "seed": 103,
+      "steps": 9,
+      "error_mm": 5.3873789500273865,
+      "frames": 127
+    }
+  ]
+}
