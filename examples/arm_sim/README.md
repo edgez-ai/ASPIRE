@@ -156,3 +156,34 @@ pairs. The runner counts actual response and embedding requests separately in
 Script checks use simulation ground truth. Sensor checks use only finger and
 tool readings and can abstain. The optional Sol reviewer receives measurements
 without the script verdict and runs after training; its calls are additional.
+
+### Geometry reconstructed from observations
+
+The live R1 transfer and saved-skill execution paths use fixed calibrated RGB-D
+cameras to locate six board markers and colour-coded cubes. Grid centres are
+interpolated from observed markers. Tool position comes from forward kinematics
+on joint encoders. While a cube is occluded, the tracker can propagate a recent
+camera anchor for up to two simulation seconds under a fixed-orientation,
+closed-gripper translation or stationary-object hypothesis. Reacquisition
+replaces that estimate. Phase completion requires camera evidence; occlusion
+can produce an uncertain result. Cached board calibration assumes stationary boards.
+
+PushT calibrates its target from rendered images before an episode and fits the
+observed T silhouette to estimate pose and coverage. Old state-based replays
+retain their original adapter. Sol API calls are metered using returned token
+usage. Arm demonstration attempts and skill synthesis have separate cost JSON
+files; offline transfers record zero in their results. PushT includes action
+selection and post-episode review in its chatgpt-cost.json.
+
+Offline R1 execution localizes the board and cube once, then samples each
+completed primitive independently. Set `run --audit-probability 0.25` (default)
+and optionally `--audit-seed 4` to reproduce a sampling schedule. A sampled
+check compares the predicted cube and tool positions against fresh observations
+(20 mm intermediate tolerance). A confirmed deviation stops the remaining
+commands. Occlusion and contact-limited jaw travel may give uncertain evidence.
+The final placement check always runs with its original 8 mm tolerance.
+The report separates placement verification from a witnessed lift. Without
+a witnessed lift the full transfer may remain uncertain even when placement
+is confirmed. Probability zero disables all intermediate task observations.
+Joint feedback still operates inside the motor controller. Training validation
+uses probability one.

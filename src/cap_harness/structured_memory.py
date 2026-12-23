@@ -1,47 +1,41 @@
-"""Persistent, task-scoped experience recall using pre-action text descriptors."""
+"""Task-scoped retrieval over normalized, adapter-defined state coordinates."""
 from pathlib import Path
-import json
 import math
-import os
-from functools import lru_cache
-from urllib.request import Request, urlopen
+import json
 
 import chromadb
 
-MODEL = "text-embedding-3-small"
+
+def state_vector(features):
+    """Distances use scaled coordinates. Encode unknown values with a missingness flag."""
+    values = []
+    for value in features:
+        if value is None:
+            values.extend((0., 1.))
+        else:
+            if not math.isfinite(value):
+                raise ValueError("Non-finite state coordinate")
+            values.extend((float(value), 0.))
+    if not values:
+        raise ValueError("Empty state descriptor")
+    return values
 
 
-@lru_cache(maxsize=256)
-def embedding(text):
-    payload = {"model": MODEL, "input": text, "dimensions": 512}
-    request = Request("https://api.openai.com/v1/embeddings", data=json.dumps(payload).encode(),
-                      headers={"Content-Type": "application/json",
-                               "Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]})
-    with urlopen(request, timeout=60) as response:
-        result = json.load(response)
-    vector = result["data"][0]["embedding"]
-    if result["model"] != MODEL or len(vector) != 512 or not all(map(math.isfinite, vector)):
-        raise ValueError("Unexpected embedding response")
-    return vector
-
-
-
-class SemanticMemory:
+class StructuredMemory:
     """Adapters supply a scene description and measured evidence in their own units."""
-    def __init__(self, path, domain, *, min_weight=.25, max_distance=.25, encode=embedding):
-        if not (0 <= min_weight <= 1 and 0 <= max_distance <= 2):
-            raise ValueError("Invalid weight or cosine distance threshold")
+    def __init__(self, path, domain, *, min_weight=.25, max_distance=2.5):
+        if not (0 <= min_weight <= 1 and 0 <= max_distance and math.isfinite(max_distance)):
+            raise ValueError("Invalid weight or L2 distance threshold")
         self.min_weight = min_weight
         self.max_distance = max_distance
-        self.encode = encode
         self.path = Path(path)
         self.client = chromadb.PersistentClient(path=str(path))
         self.collection = self.client.get_or_create_collection(
-            f"{domain}_text3small_512_v1", embedding_function=None,
-            configuration={"hnsw": {"space": "cosine"}})
+            f"{domain}_structured_v1", embedding_function=None,
+            configuration={"hnsw": {"space": "l2"}})
 
-    def recall(self, phase, text, *, exclude_episode=None):
-        vector = self.encode(text)
+    def recall(self, phase, features, *, exclude_episode=None):
+        vector = state_vector(features)
         hits = []
         for success in (True, False):
             conditions = [{"phase": phase}, {"success": success}, {"weight": {"$gte": self.min_weight}}]
@@ -52,6 +46,7 @@ class SemanticMemory:
             candidates = []
             for key, dist, doc, meta in zip(result["ids"][0], result["distances"][0],
                                              result["documents"][0], result["metadatas"][0]):
+                dist = math.sqrt(max(0., dist))
                 weight = meta["weight"]
                 if dist <= self.max_distance:
                     candidates.append((dist + .15*(1-weight), dict(id=key, distance=dist,
@@ -60,11 +55,11 @@ class SemanticMemory:
                 hits.append(min(candidates, key=lambda x: x[0])[1])
         return hits
 
-    def remember(self, key, phase, text, evidence, success, episode):
+    def remember(self, key, phase, features, evidence, success, episode):
         if self.collection.get(ids=[key], include=[])["ids"]:
             return
-        self.collection.add(ids=[key], embeddings=[self.encode(text)],
-            documents=[json.dumps(dict(evidence, scene=text, success=success))],
+        self.collection.add(ids=[key], embeddings=[state_vector(features)],
+            documents=[json.dumps(dict(evidence, state_features=features, success=success))],
             metadatas=[dict(phase=phase, success=success, episode=episode, weight=.5)])
 
     def review(self, key, trial, verdict):

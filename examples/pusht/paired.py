@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--review-model", help="episode reviewer (defaults to the action model)")
     parser.add_argument("--memory", type=Path, help="Chroma experience directory for geometry episodes")
+    parser.add_argument("--memory-mode", choices=["structured", "geometry"], default="structured")
     parser.add_argument("--min-weight", type=float, default=.25)
     parser.add_argument("--max-distance", type=float, default=2.5)
     parser.add_argument("--learn-from-review", action="store_true",
@@ -27,9 +28,13 @@ def main():
     if args.memory:
         if not args.geometry_only:
             parser.error("--memory requires --geometry-only")
-        from experience_memory import ExperienceMemory
-        memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=args.max_distance)
-        memory.initialize_weights()
+        if args.memory_mode == "structured":
+            from pusht_structured_memory import PushTStructuredMemory
+            memory = PushTStructuredMemory(args.memory, min_weight=args.min_weight, max_distance=args.max_distance)
+        else:
+            from experience_memory import ExperienceMemory
+            memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=args.max_distance)
+            memory.initialize_weights()
         args.learn_from_review = True
     cumulative = args.learn_from_review and not args.last_lesson_only
     history = []
@@ -71,6 +76,7 @@ def main():
                         and result.get("review_model", result["model"]) == (args.review_model or args.model)
                         and result.get("review_reasoning_effort", result.get("reasoning_effort", default_effort(args.model))) == reasoning_effort(args.review_model or args.model)
                         and result.get("memory") == (str(memory.path.resolve()) if memory else None)
+                        and (not memory or result.get("memory_mode", "geometry") == args.memory_mode)
                         and (not memory or result.get("memory_filter") == dict(
                             min_weight=memory.min_weight, max_distance=memory.max_distance))
                         and result.get("reasoning_effort", default_effort(args.model)) == reasoning_effort(args.model)

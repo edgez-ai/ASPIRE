@@ -11,7 +11,7 @@ def require_state(actual, expected, label):
 
 
 def replay(record, seed=None):
-    env = pusht_environment(record["max_steps"])
+    env = pusht_environment(record["max_steps"], observed=record.get("observation_source") == "camera")
     try:
         state = env.reset({0: record["seed"] if seed is None else seed})["pose"]
         require_state(state, record["initial_state"], "Before first action")

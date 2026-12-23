@@ -1,0 +1,63 @@
+{
+  "model": "gpt-6.2-sol",
+  "skills": {
+    "pick": [
+      {
+        "op": "fingers",
+        "value": 0.002
+      },
+      {
+        "op": "move",
+        "value": 0.09
+      },
+      {
+        "op": "move",
+        "value": 0.015
+      },
+      {
+        "op": "fingers",
+        "value": -0.018
+      },
+      {
+        "op": "move",
+        "value": 0.09
+      }
+    ],
+    "place": [
+      {
+        "op": "move",
+        "value": 0.09
+      },
+      {
+        "op": "move",
+        "value": 0.015
+      },
+      {
+        "op": "fingers",
+        "value": 0.002
+      },
+      {
+        "op": "move",
+        "value": 0.09
+      }
+    ]
+  },
+  "transfer": [
+    {
+      "capability": "pick",
+      "arguments": {
+        "origin": {
+          "parameter": "pick"
+        }
+      }
+    },
+    {
+      "capability": "place",
+      "arguments": {
+        "origin": {
+          "parameter": "place"
+        }
+      }
+    }
+  ]
+}

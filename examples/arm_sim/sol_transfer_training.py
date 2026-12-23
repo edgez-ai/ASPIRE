@@ -5,6 +5,9 @@ from pathlib import Path
 
 import numpy as np
 
+from r1_observer import ArmObserver, assessment, transfer_origins
+from cap_harness.execution_audit import ExecutionAudit
+from cap_harness.episode_cost import episode_cost
 from cap_harness.registry import ToolRegistry
 from cap_harness.runtime import ProgramExecutor
 from cap_harness.parameterized_skill import learn_steps
@@ -19,21 +22,6 @@ TEST = [(2, 5), (4, 2), (7, 4)]
 
 def origin(region, index):
     return [*slot(region, index).tolist(), 0.0]
-
-
-def demonstration(model, source, target):
-    skill = extract(model, source, target)
-    anchors = {"pick": origin("source", source), "place": origin("target", target)}
-    actions = []
-    for step in skill["steps"]:
-        args = step["arguments"]
-        if "travel" in args:
-            actions.append(["fingers", args["travel"]["literal"]])
-        else:
-            binding = args["position"]
-            xyz = np.add(anchors[binding["parameter"]], binding["offset"])
-            actions.append(["move", xyz.round(3).tolist()])
-    return {"parameters": anchors, "actions": actions}
 
 
 def command_schema():
@@ -55,22 +43,62 @@ def teach(demos, review=None):
                fields, model=MODEL)
 
 
-def execute(model, bundle, source, target, video=None):
+def execute(model, bundle, source, target, video=None, *, audit_probability=.25, audit_seed=None):
+    audit = ExecutionAudit(audit_probability, audit_seed)
     env = Simulation(model)
     env.recording = video is not None
-    peak = 0.0
+    observer = ArmObserver(env)
+    peak = None
     try:
         reg = ToolRegistry(shared_public_names={"move_tool", "set_fingers", "pick", "place", "transfer"})
 
+        # Predict the cube from the initial observation and commanded relative motion.
+        # The transfer skill maintains a fixed wrist orientation.
+        closed = False
+        tool = None
+        cube = None
+        grasp_offset = None
+
+        def compare(expected, observation):
+            nonlocal peak
+            point = observation["cubes_m"][source-1]
+            measured = dict(tool=observation["tool_xyz"], cube=point,
+                            fingers=observation["finger_positions"])
+            errors = {}
+            if expected["tool"] is not None:
+                errors["tool_m"] = float(np.linalg.norm(np.subtract(measured["tool"], expected["tool"])))
+            if point is not None:
+                peak = max(peak or 0., point[2])
+                errors["cube_m"] = float(np.linalg.norm(np.subtract(point, expected["cube"])))
+            measured["errors"] = errors
+            if any(error > .020 for error in errors.values()):
+                return "deviation", measured
+            if (min(measured["fingers"]) < -.002) != expected["closed"]:
+                # Contact can constrain jaw travel during grasp or release at the table.
+                if observation["tool_xyz"][2] < .035:
+                    return "uncertain", measured
+                return "deviation", measured
+            return ("uncertain" if point is None else "matched"), measured
+
+        def check():
+            audit.after_action(dict(tool=tool, cube=cube, closed=closed), observer.read, compare)
+
         @reg.register(name="move_tool", layer="atomic", capability="motion", public=True)
         def move_tool(position, rotation):
-            nonlocal peak
+            nonlocal tool, cube
             env.execute(TARGET, dict(enumerate(solve(env, np.array(position), np.array(rotation)))))
-            peak = max(peak, float(env.data.body(f"cube{source}").xpos[2]))
+            tool = list(position)
+            if grasp_offset is not None:
+                cube = (np.array(tool)+grasp_offset).tolist()
+            check()
 
         @reg.register(name="set_fingers", layer="atomic", capability="grip", public=True)
         def set_fingers(travel):
+            nonlocal closed, grasp_offset
             env.execute(GRIP, {0: travel})
+            closed = travel < -.002
+            grasp_offset = np.subtract(cube,tool) if closed and tool is not None else None
+            check()
 
         for name in ("pick", "place"):
             steps = []
@@ -84,22 +112,39 @@ def execute(model, bundle, source, target, video=None):
                     raise ValueError(f"Invalid command: {item}")
             reg.register_skill(name, ["origin"], steps)
         reg.register_skill("transfer", ["pick", "place"], bundle["transfer"])
+        try:
+            positions = transfer_origins(observer,source,target)
+        except ValueError as err:
+            result = assessment(observer.read(), source, target, None)
+            return dict(source=source, target=target, **result, calls=[], error=str(err),
+                        frames=0, observation_source="rgbd+encoders", chatgpt_cost={"calls":0,"estimated_usd":0.0})
+
+        cube = observer.read()["cubes_m"][source-1]
         execution = ProgramExecutor(reg).execute_program(
-            f"transfer({origin('source', source)!r}, {origin('target', target)!r})")
-        passed = bool(execution.ok and peak > .055 and min(env.data.qpos[7:9]) > -.002
-                      and env.data.site("grasp_tcp").xpos[2] > .055 and placement_ok(env, source, target))
+            f"transfer({positions['pick']!r}, {positions['place']!r})")
+        final = observer.read()
+        result = assessment(final, source, target, peak)
+        # Placement and a witnessed lift are separately auditable facts.
+        expected = result["measurements"]["expected_m"]
+        placed = None
+        if all(x is not None for x in expected + final["cubes_m"]):
+            placed = all(np.linalg.norm(np.subtract(p,q)) <= .008
+                         for p,q in zip(final["cubes_m"],expected))
+        lift_seen = peak is not None and peak > .055
+        result.update(placement_verified=placed, lift_witnessed=lift_seen, audit=audit.report())
+        if placed is False:
+            result.update(success=False, verdict="negative")
+        elif placed and not lift_seen and audit.probability < 1 and execution.ok:
+            result.update(success=False, verdict="uncertain")
+        if not execution.ok:
+            result.update(success=False, verdict="negative")
         if video and env.frames:
             save_video(env.frames, video)
-        measurements = dict(peak_m=peak, fingers_m=env.data.qpos[7:9].tolist(),
-                            tool_height_m=float(env.data.site("grasp_tcp").xpos[2]),
-                            cubes_m=[env.data.body(f"cube{i}").xpos.tolist() for i in range(1,10)])
-        measurements["expected_m"] = [[*slot("target", target), .012] if i == source
-                                      else [*slot("source", i), .012] for i in range(1,10)]
-        return dict(source=source, target=target, success=passed, peak_m=peak, measurements=measurements,
-                    error_mm=1000*np.linalg.norm(env.data.body(f"cube{source}").xpos[:2]-slot("target",target)),
+        return dict(chatgpt_cost={"calls":0,"estimated_usd":0.0}, source=source, target=target, **result, peak_m=peak, observation_source="rgbd+encoders",
                     frames=len(env.frames), calls=[c.tool for c in execution.calls],
                     error=None if execution.ok else execution.error.message)
     finally:
+        observer.close()
         env.close()
 
 
@@ -109,21 +154,6 @@ def pack(policy, demos):
             {"capability": name, "arguments": {"origin": d["parameters"][name]}}
             for name in ("pick", "place")]} for d in demos])
     return {"model": MODEL, "skills": policy, "transfer": composition}
-
-
-def main(out):
-    out.mkdir(parents=True, exist_ok=False)
-    model = scene(Path("outputs/r1-assets")/REV)
-    demos = [demonstration(model, *pair) for pair in TRAIN]
-    (out/"demonstrations.json").write_text(json.dumps(demos, indent=2))
-    policy = teach(demos)
-    bundle = pack(policy, demos)
-    (out/"skills.json").write_text(json.dumps(bundle, indent=2))
-    results = [execute(model, bundle, *pair, out/"held-out.mp4" if i == 0 else None)
-               for i, pair in enumerate(TEST)]
-    (out/"results.json").write_text(json.dumps(results, indent=2))
-    print(json.dumps(results))
-    return all(r["success"] for r in results)
 
 
 if __name__ == "__main__":
@@ -140,16 +170,20 @@ if __name__ == "__main__":
     run.add_argument("--source", type=int, required=True, choices=range(1, 10))
     run.add_argument("--target", type=int, required=True, choices=range(1, 10))
     run.add_argument("--video", type=Path)
+    run.add_argument("--audit-probability", type=float, default=.25)
+    run.add_argument("--audit-seed", type=int)
     args = parser.parse_args()
     if args.mode == "teach":
-        passed = main(args.out)
+        from sol_live_learning import train
+        passed = train(args.out, None)
     elif args.mode == "learn-live":
         from sol_live_learning import train
         passed = train(args.out, args.memory)
     else:
         bundle = json.loads(args.skill.read_text())
         model = scene(Path("outputs/r1-assets")/REV)
-        result = execute(model, bundle, args.source, args.target, args.video)
+        result = execute(model, bundle, args.source, args.target, args.video,
+                         audit_probability=args.audit_probability, audit_seed=args.audit_seed)
         print(json.dumps(result))
         passed = result["success"]
     raise SystemExit(0 if passed else 1)

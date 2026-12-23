@@ -16,6 +16,7 @@ def export_replay(folder, report, rows):
     if not rows or len(rows) != report["steps"] or [r["step"] for r in rows] != list(range(1, len(rows)+1)):
         raise ValueError("Incomplete trajectory")
     record = {k: report[k] for k in ("seed", "initial_state", "max_steps")}
+    record["observation_source"] = report.get("observation_source", "legacy")
     record["steps"] = [{k: row[k] for k in ("before", "action", "after", "coverage")} for row in rows]
     result = replay(record)
     runtime = Path(__file__).with_name("replay_runtime.py").read_text(encoding="utf-8-sig")

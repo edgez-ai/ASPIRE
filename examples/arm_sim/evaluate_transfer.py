@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from cap_harness.episode_cost import episode_cost
 from cap_harness.outcome_evaluation import evaluate_episode
 from cap_harness.resource_environment import Feedback
 
@@ -13,7 +14,7 @@ def feedback(row, source, verdict, reason):
 
 
 def script_check(row):
-    return feedback(row, "simulation-script", "positive" if row["success"] else "negative",
+    return feedback(row, row.get("observation_source","simulation-script"), row.get("verdict","positive" if row["success"] else "negative"),
                     row["error"] or "Evaluated lift, release, retreat and placement of all nine cubes.")
 
 
@@ -50,7 +51,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     report = []
     for row in json.loads(args.results.read_text()):
-        scores = evaluate_episode(row, [EVALUATORS[key] for key in args.methods])
+        with episode_cost(args.out.with_name(f"{args.out.stem}-{row['source']}-{row['target']}.cost.json")):
+            scores = evaluate_episode(row, [EVALUATORS[key] for key in args.methods])
         report.append(dict(source=row["source"], target=row["target"],
                            evaluations=[score.payload() for score in scores]))
     args.out.write_text(json.dumps(report, indent=2))

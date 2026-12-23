@@ -1,33 +1,38 @@
 """R1 phase descriptors and measured outcome attribution."""
 import hashlib
 
-from cap_harness.semantic_memory import SemanticMemory
+from cap_harness.structured_memory import StructuredMemory
 
-def describe(phase, positions, state):
+def describe(phase, positions, state, history=()):
     tool, obj = state["tool_xyz"], state["object_xyz"]
     goal = positions[phase]
-    def offset(a, b):
-        return [round(1000*(x-y)) for x, y in zip(a, b)]
-    fingers = state["finger_positions"]
-    return (f"Calibrated tabletop transfer. Phase {phase}. "
-            f"Cube {'lifted' if obj[2] > .055 else 'near table'}. "
-            f"Gripper {'open' if min(fingers) > -.002 else 'partly closed'}. "
-            f"XYZ in mm: tool relative to cube {offset(tool, obj)}, "
-            f"cube relative to phase goal {offset(obj, goal)}, "
-            f"goal in table frame {offset(goal, (0,0,0))}.")
+    # Table-frame coordinates; scale relative offsets by grid pitch (5 cm).
+    features = [(x-y)/.05 for x,y in zip(tool, obj)]
+    features.extend((x-y)/.05 for x,y in zip(obj, goal))
+    features.extend(x/.05 for x in goal)
+    features.extend(x/.02 for x in state["finger_positions"])
+    features.append((obj[2]-history[0]["before"]["object_xyz"][2])/.05 if history else None)
+    features.append({"camera":0., "gripper_translation_estimate":1., "last_seen_static_estimate":2.}.get(state.get("object_source","camera")))
+    return features
+
+
+def phase_key(phase, features):
+    lifted = features[5] > 1.1  # cube height above zero-height support in units of 5 cm
+    closed = min(features[9:11]) <= -.1
+    return f"{phase}:lifted={lifted}:closed={closed}"
 
 
 class PhaseMemory:
     def __init__(self, path):
-        self.store = SemanticMemory(path, "r1_transfer")
+        self.store = StructuredMemory(path, "r1_rgbd_tracks_transfer")
 
-    def recall(self, phase, text):
-        return self.store.recall(phase, text)
+    def recall(self, phase, features):
+        return self.store.recall(phase_key(phase, features), features)
 
     def review(self, phase, query, events, success, reason, adopted, attempt):
         commands = [event["command"] for event in events]
         key = hashlib.sha256(f"{attempt}:{phase}".encode()).hexdigest()
-        self.store.remember(key, phase, query, dict(commands=commands, reason=reason,
+        self.store.remember(key, phase_key(phase, query), query, dict(commands=commands, reason=reason,
                             after=events[-1]["after"]), success, attempt)
         for old in adopted:
             if old["commands"] == commands:

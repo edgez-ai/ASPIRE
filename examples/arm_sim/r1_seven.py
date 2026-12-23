@@ -1,5 +1,6 @@
 """Run a seven-joint Unitree R1 simulation using the pinned official assets."""
 import argparse
+import colorsys
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -40,17 +41,44 @@ def scene(root, dimensions=None):
         xml.remove(element)
     wb=xml.find("worldbody")
     ET.SubElement(wb,"camera",name="preview",pos=".55 -.72 .49",xyaxes=".64 .77 0 -.36 .30 .88",fovy="43")
+    for name, pos, up in [("observer_a", ".0 -.49 .60", "0 .94 .34"),
+                          ("observer_b", ".0 -.04 .60", "0 .94 -.36")]:
+        ET.SubElement(wb,"camera",name=name,pos=pos,xyaxes=f"1 0 0 {up}",fovy="34")
+    # Oblique view along X sees the cube between the jaws during lifts.
+    ET.SubElement(wb,"camera",name="observer_side",pos=".46 -.27 .17",
+                  xyaxes="0 1 0 -.31 0 .95",fovy="50")
+    for board,kind in enumerate(("source","target")):
+        centre = slot(kind,5)
+        for corner,offset in enumerate(((-.075,-.075),(.075,-.075),(-.075,.075))):
+            i = board*3+corner
+            mat = f"board_mark_{i}"
+            ET.SubElement(xml.find("asset"),"material",name=mat,emission=".65",specular="0",
+                          rgba=" ".join(map(str, (*marker_color(i),1))))
+            x,y = centre+offset
+            ET.SubElement(wb,"geom",type="cylinder",pos=f"{x} {y} .001",
+                          size=".005 .001",material=mat,contype="0",conaffinity="0")
     for kind in ("source","target"):
         for i in range(1,10):
             x,y=slot(kind,i)
             ET.SubElement(wb,"site",type="box",size=".019 .019 .0001",pos=f"{x} {y} .0001",
                           rgba=".16 .44 .38 .7" if kind=="target" else ".38 .38 .55 .7")
             if kind=="source":
+                material = f"cube_marker_{i}"
+                ET.SubElement(xml.find("asset"),"material",name=material, emission=".65",
+                              specular="0",rgba=" ".join(map(str, (*cube_color(i),1))))
                 body=ET.SubElement(wb,"body",name=f"cube{i}",pos=f"{x} {y} .012")
                 ET.SubElement(body,"freejoint")
                 ET.SubElement(body,"geom",type="box",size=".012 .012 .012",mass=".014",
-                              friction="1.5 .005 .001",contype="4",conaffinity="7",rgba=".95 .46 .10 1")
+                              friction="1.5 .005 .001",contype="4",conaffinity="7",material=material)
     return mj.MjModel.from_xml_string(ET.tostring(xml,encoding="unicode"))
+
+
+def marker_color(i):
+    return colorsys.hsv_to_rgb(.071+i*.102,.95,.40)
+
+
+def cube_color(i):
+    return colorsys.hsv_to_rgb(((i-1)*.102 + .02)%1, .95, .40)
 
 
 def slot(kind,i):
@@ -125,7 +153,7 @@ class Simulation:
 
 def solve(env,tip,rotation):
     m=env.model; d=mj.MjData(m)
-    d.qpos[:]=env.data.qpos
+    d.qpos[:7]=env.read(STATE)["q"]
     ee=m.site("grasp_tcp").id
     for _ in range(300):
         mj.mj_forward(m,d)

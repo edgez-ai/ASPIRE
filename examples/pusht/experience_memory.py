@@ -20,14 +20,14 @@ GOAL = (256., 256., math.pi / 4)
 WINDOW = 3
 
 
-def vector(state, coverage, history, initial):
+def vector(state, coverage, history, initial, goal=GOAL):
     px, py, bx, by, angle = state
     c, s = math.cos(angle), math.sin(angle)
     dx, dy = px - bx, py - by
-    error = GOAL[2] - angle
+    error = goal[2] - angle
     # Pusher in block coordinates distinguishes the two contact sides.
     values = [(dx*c + dy*s)/80, (-dx*s + dy*c)/80,
-              (GOAL[0]-bx)/100, (GOAL[1]-by)/100,
+              (goal[0]-bx)/100, (goal[1]-by)/100,
               math.sin(error), math.cos(error), coverage/100]
     for lag in range(1, WINDOW + 1):
         if len(history) < lag:

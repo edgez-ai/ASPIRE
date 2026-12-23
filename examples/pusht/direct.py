@@ -5,6 +5,8 @@ With this checkout's src directory on PYTHONPATH:
     python examples/pusht/direct.py --seed 10000001
 """
 import argparse
+from cap_harness.episode_cost import record, episode_cost
+from functools import wraps
 import base64
 import json
 import os
@@ -45,8 +47,13 @@ def ask(prompt, fields, image=None, *, model=DEFAULT_MODEL, output_budget=None):
                    text={"format":dict(type="json_schema", name="pusht", strict=True, schema=schema)})
     request = Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
                       headers={"Content-Type":"application/json","Authorization":"Bearer " + os.environ["OPENAI_API_KEY"]})
-    with urlopen(request, timeout=120) as response:
-        result = json.load(response)
+    try:
+        with urlopen(request, timeout=120) as response:
+            result = json.load(response)
+    except Exception:
+        record(model)
+        raise
+    record(model, result)
     if result.get("reasoning", {}).get("effort") != effort and os.getenv("PUSHT_REASONING_EFFORT"):
         raise RuntimeError(f"API did not confirm requested reasoning effort {effort!r}")
     if result["status"] != "completed":
@@ -86,10 +93,19 @@ def goal_error(state, goal):
     return dict(distance=float(np.linalg.norm(xy)), signed_angle_rad=float(angle))
 
 
+def with_episode_cost(fn):
+    @wraps(fn)
+    def measured(seed, limit, out, **kwargs):
+        out.mkdir(parents=True, exist_ok=False)
+        with episode_cost(out/"chatgpt-cost.json"):
+            return fn(seed, limit, out, **kwargs)
+    return measured
+
+
+@with_episode_cost
 def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAULT_MODEL,
         learn_from_review=False, prior_lesson=None, lesson_history=None,
         memory=None, review_model=None):
-    out.mkdir(parents=True, exist_ok=False)
     env = pusht_environment(limit)
     try:
         snapshot = env.reset({0:seed})
@@ -98,6 +114,8 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         initial = snapshot["coverage_pct"]
         reset_pose = state.tolist()
         goal = np.asarray(capabilities["goal"])
+        if getattr(memory,"mode",None) == "structured":
+            memory.goal = goal.tolist()
         if expected_initial is not None and not np.array_equal(reset_pose, expected_initial):
             raise RuntimeError("Paired episodes reset to different states")
         coverage = initial
@@ -190,13 +208,14 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         execution = ProgramExecutor(registry).execute_program(source.replace("STEP_BUDGET", str(limit)))
         if execution.ok and (not ended or len(execution.calls) != 3 * len(rows)):
             raise RuntimeError("Policy ended without a terminal state or expected tool calls")
-        summary = dict(seed=seed, initial_state=reset_pose, variant="geometry" if geometry else "baseline", model=model, reasoning_effort=reasoning_effort(model), max_steps=limit, steps=len(rows),
+        summary = dict(observation_source="camera", observed_goal=goal.tolist(), seed=seed, initial_state=reset_pose, variant="geometry" if geometry else "baseline", model=model, reasoning_effort=reasoning_effort(model), max_steps=limit, steps=len(rows),
                        program_ok=execution.ok, task_success=bool(reached), initial_pct=initial,
                        final_pct=coverage, peak_pct=max([initial]+[r["coverage"] for r in rows]),
                        net_progress_pp=coverage-initial, tool_calls=len(execution.calls))
         if not execution.ok:
             summary["error"] = execution.error.message
         if memory is not None:
+            summary["memory_mode"] = getattr(memory, "mode", "geometry")
             summary["memory"] = str(memory.path.resolve())
             summary["memory_filter"] = dict(min_weight=memory.min_weight, max_distance=memory.max_distance)
         path = out / "report.json"
@@ -294,18 +313,16 @@ if __name__ == "__main__":
     parser.add_argument("--review-model", help="episode reviewer (defaults to the action model)")
     parser.add_argument("--memory", type=Path, help="persistent Chroma experience directory")
     parser.add_argument("--min-weight", type=float, default=.25)
-    parser.add_argument("--memory-mode", choices=["geometry", "semantic"], default="geometry")
+    parser.add_argument("--memory-mode", choices=["geometry", "structured"], default="structured")
     parser.add_argument("--max-distance", type=float)
     args = parser.parse_args()
     if args.max_steps < 1 or not os.getenv("OPENAI_API_KEY"):
         parser.error("A positive step budget and OPENAI_API_KEY are required")
     memory = None
-    if args.memory_mode == "semantic":
-        if not args.memory:
-            parser.error("--memory-mode semantic requires --memory")
-        from pusht_semantic_memory import PushTSemanticMemory
-        memory = PushTSemanticMemory(args.memory, min_weight=args.min_weight,
-                                     max_distance=.25 if args.max_distance is None else args.max_distance)
+    if args.memory and args.memory_mode == "structured":
+        from pusht_structured_memory import PushTStructuredMemory
+        memory = PushTStructuredMemory(args.memory, min_weight=args.min_weight,
+                                     max_distance=2.5 if args.max_distance is None else args.max_distance)
     elif args.memory:
         from experience_memory import ExperienceMemory
         memory = ExperienceMemory(args.memory, min_weight=args.min_weight, max_distance=2.5 if args.max_distance is None else args.max_distance)

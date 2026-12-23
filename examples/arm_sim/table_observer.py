@@ -39,7 +39,16 @@ class TableObserver:
             self.renderer.disable_depth_rendering()
         height,width=depth.shape
         focal=.5*height/np.tan(np.deg2rad(self.model.camera(name).fovy.item())/2)
-        cam=self.data.camera(name)
+        # Fixed workspace cameras use their installation calibration, including
+        # when constructing geometry for an otherwise unobserved part of the scene.
+        cam = self.model.camera(name)
+        if int(cam.bodyid.item()) == 0:
+            rotation = np.empty(9)
+            mujoco.mju_quat2Mat(rotation, cam.quat)
+            rotation, translation = rotation.reshape(3,3), cam.pos
+        else:
+            mount = self.data.camera(name)
+            rotation, translation = mount.xmat.reshape(3,3), mount.xpos
         observations={}
         for obj,hue in self.hues.items():
             delta=np.abs(hsv[:,:,0].astype(float)-hue)
@@ -51,7 +60,7 @@ class TableObserver:
                 continue
             z=depth[y,x]
             local=np.column_stack(((x-(width-1)/2)*z/focal,((height-1)/2-y)*z/focal,-z))
-            observations[obj]=local@cam.xmat.reshape(3,3).T+cam.xpos
+            observations[obj]=local@rotation.T+translation
         return observations
 
     def read(self,resource):
