@@ -13,8 +13,8 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import cv2
-import gym_pusht  # register the environment
-import gymnasium as gym
+from pusht_resources import pusht_environment
+from resource_environment import Feedback
 import numpy as np
 
 from cap_harness.registry import ToolRegistry
@@ -57,8 +57,8 @@ def ask(prompt, fields, image=None, *, model=DEFAULT_MODEL, output_budget=None):
 
 
 def bounded_target(prompt, frame, space, step, out, *, model=DEFAULT_MODEL, offered=()):
-    fields = {name: {"type": "number", "minimum": float(lo), "maximum": float(hi)}
-              for name, lo, hi in zip(("x", "y"), space.low, space.high)}
+    fields = {name: {k: spec[k] for k in ("type", "minimum", "maximum")}
+              for name, spec in space.items()}
     if offered:
         fields["adopted"] = {"type": "array", "items": {"type": "string", "enum": list(offered)}}
         prompt += (" Return adopted as the IDs of cases you actually used to select this target, "
@@ -90,12 +90,14 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         learn_from_review=False, prior_lesson=None, lesson_history=None,
         memory=None, review_model=None):
     out.mkdir(parents=True, exist_ok=False)
-    env = gym.make("gym_pusht/PushT-v0", obs_type="state", render_mode="rgb_array", max_episode_steps=limit)
+    env = pusht_environment(limit)
     try:
-        state, _ = env.reset(seed=seed)
-        initial = float(env.unwrapped._get_coverage()) * 100
+        snapshot = env.reset({0:seed})
+        state = np.asarray(snapshot["pose"])
+        capabilities = env.describe()
+        initial = snapshot["coverage_pct"]
         reset_pose = state.tolist()
-        goal = np.asarray(env.unwrapped.goal_pose)
+        goal = np.asarray(capabilities["goal"])
         if expected_initial is not None and not np.array_equal(reset_pose, expected_initial):
             raise RuntimeError("Paired episodes reset to different states")
         coverage = initial
@@ -110,7 +112,7 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
 
         @registry.register(name="get_observation", layer="sensing", capability="camera", public=True)
         def observe():
-            frame = cv2.resize(env.render(), (224, 224))
+            frame = cv2.resize(env.observe("image"), (224, 224))
             ok, png = cv2.imencode(".png", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
             if not ok:
                 raise RuntimeError("Cannot encode observation")
@@ -155,7 +157,7 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
                                "Compare contact side and recent motion before adapting a maneuver. "
                                "Coverage losses are counterexamples. Historical targets are in the "
                                "recorded scene's coordinates. " + json.dumps(recalled))
-            target, selected = bounded_target(prompt, frame, env.action_space, len(rows) + 1,
+            target, selected = bounded_target(prompt, frame, capabilities["action_space"], len(rows) + 1,
                                               out, model=model, offered=[h["id"] for h in recalled])
             adopted[:] = selected
             for h in recalled:
@@ -166,18 +168,13 @@ def run(seed, limit, out, *, geometry=False, expected_initial=None, model=DEFAUL
         @registry.register(name="step", layer="control", capability="push", public=True)
         def move(action):
             nonlocal state, coverage, ended, reached
-            command = np.asarray(action, dtype=env.action_space.dtype)
-            if ended or not env.action_space.contains(command):
-                raise ValueError(f"Invalid target or finished episode: {action}")
             previous = state
-            state, _, reached, truncated, info = env.step(command)
-            coverage = 100 * float(info["coverage"])
-            if (not np.isfinite(state).all() or not 0 <= coverage <= 100.000001 or
-                    bool(reached) != (info["coverage"] > env.unwrapped.success_threshold)):
-                raise RuntimeError("Simulator state, coverage or success flag inconsistent")
-            ended = bool(reached or truncated)
-            row = dict(step=len(rows)+1, before=previous.tolist(), action=command.tolist(),
-                       after=state.tolist(), coverage=coverage)
+            snapshot, feedback = env.act(dict(x=action[0], y=action[1]))
+            state = np.asarray(snapshot["pose"])
+            reached, ended = feedback.success, feedback.terminated or feedback.truncated
+            coverage = snapshot["coverage_pct"]
+            row = dict(step=len(rows)+1, before=previous.tolist(), action=list(action),
+                       after=state.tolist(), coverage=coverage, feedback=feedback.payload())
             if lesson_history is not None:
                 row["suggested_sources"] = list(presented)
             if memory is not None:
@@ -221,9 +218,12 @@ def finish_review(out, summary, rows, model, memory, used_advice, learn_from_rev
     path = out / "report.json"
     summary["review"] = ask("Review this simulated episode using actual coverage percentages. "
                             "Explain net progress and regression in one short sentence. " +
-                            json.dumps(dict(summary=summary, series=[r["coverage"] for r in rows])),
+                            json.dumps(dict(summary=summary, series=[r["coverage"] for r in rows], last_step_feedback=rows[-1]["feedback"])),
                             {"label":{"type":"string","enum":["positive","negative","uncertain"]},
                              "reason":{"type":"string"}}, model=model)
+    summary["episode_feedback"] = Feedback("episode", model, len(rows), summary["review"]["label"],
+        summary["task_success"], rows[-1]["feedback"]["terminated"], rows[-1]["feedback"]["truncated"],
+        summary["final_pct"]/100, dict(peak_coverage_pct=summary["peak_pct"]), summary["review"]["reason"]).payload()
     if learn_from_review:
         # Compact full trajectory: credit assignment needs actual actions and pose changes.
         evidence = [[r["step"], r["before"], r["action"], r["after"], round(r["coverage"], 3)]

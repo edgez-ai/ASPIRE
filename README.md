@@ -80,6 +80,31 @@ ASPIRE is a new type of continual learning: "training" is skill refinement inste
 
 ASPIRE improves with the underlying model. On 10 LIBERO-Pro tasks, success rises from 15% (GPT-6 Luna) to 99% (Claude Opus 5.5), and the strongest models are not the most expensive: the green line marks the cost/success frontier. Across LIBERO-Pro, Robosuite and BEHAVIOR-1K, Claude Opus 5.5 reaches 97–100% success on every task.
 
+## PushT 资源接口与脚本回放
+
+Sol 示范与离线脚本共用同一个资源接口。图中的 endpoint 是进程内的 LwM2M 资源绑定。
+
+```mermaid
+flowchart TD
+    S["Sol 示范 · ASPIRE 决策循环"] -->|选择动作| E["通用环境接口 ResourceEnvironment"]
+    S -->|成功轨迹经验证后导出| R["离线回放脚本"]
+    R -->|逐步重放已记录动作| E
+    E -->|查询能力、执行动作、读取状态| A["执行端点 pusht-actuator"]
+    E -->|读取画面| C["相机端点 pusht-camera"]
+    A --> T["PushT 适配器 PushTTransport"]
+    C --> T
+    T <--> G["Gym PushT 仿真器"]
+    T -->|返回状态或图像| E
+    E -->|动作前后观测、动作、终止标志| V["任务评价器 PushTEvaluator"]
+    V -->|统一 Feedback| E
+    E -->|观测与反馈| S
+    E -->|实测状态与反馈| R
+```
+
+动作和观测的字段由设备绑定定义。评价器把任务指标映射成统一反馈，记录来源、评价范围、步号、判定、成功与终止状态，以及可选评分。PushT 使用覆盖率和覆盖率变化；其他任务可以提供自己的指标。回放脚本从记录的初态启动，逐步核对实测状态和覆盖率，全程无需模型调用。
+
+[通用接口与反馈结构](examples/pusht/resource_environment.py) · [PushT 资源绑定与评价器](examples/pusht/pusht_resources.py) · [回放实现](examples/pusht/replay_runtime.py)
+
 ## Quick Start
 
 ### Run with a coding agent

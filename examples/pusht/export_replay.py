@@ -18,6 +18,12 @@ def export_replay(folder, report, rows):
     record["steps"] = [{k: row[k] for k in ("before", "action", "after", "coverage")} for row in rows]
     result = replay(record)
     runtime = Path(__file__).with_name("replay_runtime.py").read_text(encoding="utf-8-sig")
+    # Inline the local adapter and its contract to keep each exported script standalone.
+    modules = Path(__file__).parent
+    contract = (modules / "resource_environment.py").read_text(encoding="utf-8-sig")
+    adapter = (modules / "pusht_resources.py").read_text(encoding="utf-8-sig")
+    adapter = adapter.replace("from resource_environment import Binding, Feedback, Resource, ResourceEnvironment", contract)
+    runtime = runtime.replace("from pusht_resources import pusht_environment", adapter)
     source = runtime + "\n\nRECORD = " + pformat(record, sort_dicts=False)
     source += '\n\nif __name__ == "__main__":\n    print(json.dumps(replay(RECORD)))\n'
     path = folder / "replay.py"

@@ -1,8 +1,7 @@
 """Replay a recorded PushT success from a freshly reset, stationary simulator."""
 import json
 
-import gym_pusht  # register gym_pusht/PushT-v0
-import gymnasium as gym
+from pusht_resources import pusht_environment
 import numpy as np
 
 
@@ -12,18 +11,18 @@ def require_state(actual, expected, label):
 
 
 def replay(record, seed=None):
-    env = gym.make("gym_pusht/PushT-v0", obs_type="state", max_episode_steps=record["max_steps"])
+    env = pusht_environment(record["max_steps"])
     try:
-        state, _ = env.reset(seed=record["seed"] if seed is None else seed)
+        state = env.reset({0: record["seed"] if seed is None else seed})["pose"]
         require_state(state, record["initial_state"], "Before first action")
         for index, row in enumerate(record["steps"], start=1):
             require_state(state, row["before"], f"Before step {index}")
-            action = np.asarray(row["action"], dtype=env.action_space.dtype)
-            if not env.action_space.contains(action):
-                raise ValueError(f"Invalid target at step {index}")
-            state, _, success, truncated, info = env.step(action)
+            x, y = row["action"]
+            snapshot, feedback = env.act(dict(x=x, y=y))
+            state = snapshot["pose"]
+            success, truncated = feedback.success, feedback.truncated
             require_state(state, row["after"], f"After step {index}")
-            coverage = 100 * float(info["coverage"])
+            coverage = snapshot["coverage_pct"]
             require_state(coverage, row["coverage"], f"Coverage at step {index}")
             last = index == len(record["steps"])
             if bool(success) != last or (truncated and not last):
