@@ -30,7 +30,7 @@ def fetch(root, name):
     return path
 
 
-def scene(root, dimensions=None):
+def scene(root, dimensions=None, *, camera_yaw_deg=0., base_offset_mm=(0., 0.)):
     xml=ET.parse(fetch(root,"scene.xml")).getroot()
     apply_dimensions(xml, dimensions)
     names=[m.get("file") for m in xml.findall("asset/mesh")]
@@ -40,6 +40,13 @@ def scene(root, dimensions=None):
     for element in [*xml.findall("include"),xml.find("keyframe")]:
         xml.remove(element)
     wb=xml.find("worldbody")
+    offset = np.asarray(base_offset_mm, dtype=float)
+    if offset.shape != (2,) or not np.isfinite(offset).all():
+        raise ValueError("Base offset requires two finite table-frame coordinates in mm")
+    base = wb.find("body[@name='base_link']")
+    position = np.fromstring(base.get("pos"), sep=" ")
+    position[:2] += offset / 1000
+    base.set("pos", " ".join(map(str, position)))
     ET.SubElement(wb,"camera",name="preview",pos=".55 -.72 .49",xyaxes=".64 .77 0 -.36 .30 .88",fovy="43")
     for name, pos, up in [("observer_a", ".0 -.49 .60", "0 .94 .34"),
                           ("observer_b", ".0 -.04 .60", "0 .94 -.36")]:
@@ -47,6 +54,19 @@ def scene(root, dimensions=None):
     # Oblique view along X sees the cube between the jaws during lifts.
     ET.SubElement(wb,"camera",name="observer_side",pos=".46 -.27 .17",
                   xyaxes="0 1 0 -.31 0 .95",fovy="50")
+    if camera_yaw_deg:
+        yaw = np.deg2rad(camera_yaw_deg)
+        if not np.isfinite(yaw):
+            raise ValueError("Camera yaw must be finite")
+        c, s = np.cos(yaw), np.sin(yaw)
+        rot = np.array([[c,-s,0], [s,c,0], [0,0,1]])
+        pivot = np.array([0., -.27, 0.])
+        for name in ("preview", "observer_a", "observer_b", "observer_side"):
+            cam = wb.find(f"camera[@name='{name}']")
+            pos = np.fromstring(cam.get("pos"), sep=" ")
+            axes = np.fromstring(cam.get("xyaxes"), sep=" ").reshape(2, 3)
+            cam.set("pos", " ".join(map(str, pivot + rot @ (pos - pivot))))
+            cam.set("xyaxes", " ".join(map(str, (axes @ rot.T).ravel())))
     for board,kind in enumerate(("source","target")):
         centre = slot(kind,5)
         for corner,offset in enumerate(((-.075,-.075),(.075,-.075),(-.075,.075))):
@@ -90,6 +110,7 @@ from cap_harness.resource_environment import Resource
 TARGET = Resource("r1-7a", "/33013/0/0")
 GRIP = Resource("r1-7a", "/33013/0/1")
 STATE = Resource("r1-7a", "/33013/0/2")
+DIMENSIONS = Resource("r1-7a", "/33013/0/3")
 FRAME = Resource("table-observer", "/33001/0/0")
 
 

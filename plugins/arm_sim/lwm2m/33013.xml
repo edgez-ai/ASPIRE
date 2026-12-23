@@ -1,0 +1,54 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<LWM2M>
+  <Object ObjectType="MODefinition">
+    <Name>ASPIRE R1 Arm</Name>
+    <Description1>ASPIRE R1 Arm</Description1>
+    <ObjectID>33013</ObjectID>
+    <ObjectURN>urn:oma:lwm2m:x:33013</ObjectURN>
+    <MultipleInstances>Single</MultipleInstances>
+    <Mandatory>Optional</Mandatory>
+    <Resources>
+      <Item ID="0">
+        <Name>Joint target</Name>
+        <Operations>E</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type />
+        <RangeEnumeration />
+        <Units />
+        <Description>Joint target</Description>
+      </Item>
+      <Item ID="1">
+        <Name>Finger travel</Name>
+        <Operations>E</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type />
+        <RangeEnumeration />
+        <Units />
+        <Description>Finger travel</Description>
+      </Item>
+      <Item ID="2">
+        <Name>Encoder state</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>String</Type>
+        <RangeEnumeration />
+        <Units />
+        <Description>Encoder state</Description>
+      </Item>
+      <Item ID="3">
+        <Name>Kinematic calibration</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>String</Type>
+        <RangeEnumeration />
+        <Units />
+        <Description>JSON schema 1: model_revision, dimensions with segment_lengths_mm, dex1_scale and tcp_offset_mm.</Description>
+      </Item>
+    </Resources>
+    <Description2 />
+  </Object>
+</LWM2M>

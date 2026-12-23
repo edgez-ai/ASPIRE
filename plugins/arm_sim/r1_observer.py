@@ -39,6 +39,18 @@ class ObjectTracks:
         return tracks
 
 
+def board_grids(points):
+    markers = {int(i): np.asarray(p) for i, p in points.items()}
+    grids = {}
+    for board, name in enumerate(("source","target")):
+        indices = [board*3+k for k in range(3)]
+        if all(i in markers for i in indices):
+            a,b,c = (markers[i] for i in indices)
+            grid = [a+(b-a)*((k%3+.5)/3)+(c-a)*((k//3+.5)/3) for k in range(9)]
+            grids[name] = [[float(v[0]),float(v[1]),float(v[2]-.002)] for v in grid]
+    return grids
+
+
 class ArmObserver:
     def __init__(self, env):
         self.env = env
@@ -57,6 +69,17 @@ class ArmObserver:
         enc = self.env.read(STATE)
         self.fk.qpos[:7] = enc["q"]
         mj.mj_forward(self.env.model,self.fk)
+        landmarks = self.landmarks()
+        cubes = landmarks["cubes_m"]
+        grids = board_grids(landmarks["markers_m"])
+        self.last_time = self.env.data.time
+        tool = self.fk.site("grasp_tcp").xpos.tolist()
+        tracks = self.tracker.update(self.last_time, tool, enc["finger_positions"], cubes)
+        self.snapshot = dict(grids=grids,tracks=tracks,tool_xyz=tool,
+                    finger_positions=enc["finger_positions"], cubes_m=cubes)
+        return self.snapshot
+
+    def landmarks(self):
         clouds = [self.camera.points(view) for view in ("observer_a","observer_b","observer_side")]
         for i in range(6):
             key = f"mark{i}"
@@ -66,13 +89,6 @@ class ArmObserver:
                 surface = xyz[(xyz[:,2] > .0016) & (xyz[:,2] < .0024)]
                 if len(surface) >= 8:
                     self.markers[i] = np.median(surface,axis=0)
-        grids = {}
-        for board, name in enumerate(("source","target")):
-            indices = [board*3+k for k in range(3)]
-            if all(i in self.markers for i in indices):
-                a,b,c = (self.markers[i] for i in indices)
-                grid = [a+(b-a)*((k%3+.5)/3)+(c-a)*((k//3+.5)/3) for k in range(9)]
-                grids[name] = [[float(v[0]),float(v[1]),float(v[2]-.002)] for v in grid]
         cubes = []
         for i in range(1,10):
             observed = [c[i] for c in clouds if i in c]
@@ -90,12 +106,7 @@ class ArmObserver:
             xyz = (np.quantile(points,.01,axis=0)+np.quantile(points,.99,axis=0))/2
             xyz[2] = roof-.012
             cubes.append(xyz.tolist())
-        self.last_time = self.env.data.time
-        tool = self.fk.site("grasp_tcp").xpos.tolist()
-        tracks = self.tracker.update(self.last_time, tool, enc["finger_positions"], cubes)
-        self.snapshot = dict(grids=grids,tracks=tracks,tool_xyz=tool,
-                    finger_positions=enc["finger_positions"], cubes_m=cubes)
-        return self.snapshot
+        return dict(markers_m={str(i): p.tolist() for i, p in self.markers.items()}, cubes_m=cubes)
 
     def close(self):
         self.camera.close()

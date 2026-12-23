@@ -10,7 +10,7 @@ from r1_observer import ArmObserver, assessment, transfer_origins
 from cap_harness.episode_cost import episode_cost
 from r1_seven import GRIP, REV, TARGET, Simulation, scene, solve
 from sol_transfer_training import (
-    MODEL, ROTATION, TEST, TRAIN, command_schema, execute, pack, teach,
+    FINGER_COMMAND_MIN, FINGER_COMMAND_MAX, MODEL, ROTATION, TEST, TRAIN, command_schema, execute, pack, teach,
 )
 
 
@@ -43,16 +43,18 @@ def episode(model, source, target, previous_failure, log, memory):
             prompt = ("Plan this phase of a simulated R1 transfer. Return 1 to 8 ordered commands. "
                       "move uses the phase XY and absolute table-frame height in metres; fingers "
                       "sets the slide position in metres. After pick the object must be lifted, "
-                      "after place released and the tool retracted. Cubes are 24 mm tall on z=0. "
-                      "Tool XYZ is the grasp centre. Use 0.015 m at contact, 0.09 m clearance. "
-                      "Finger slide 0.002 m opens, -0.018 m grasps. "
-                      "Current parameters, phase, state, current history and previous failed attempt: ")
+                      "after place released and the tool retracted. Tool XYZ is the grasp centre. "
+                      "Choose targets from the observed object and board positions, allowed ranges "
+                      "and measured outcomes. Reuse earlier commands only where the evidence supports them. "
+                      "Current parameters, phase, state, history, previous feedback: ")
+            joint = env.model.joint("dex1_finger_joint_1")
+            bounds = {"finger_travel_m": [max(FINGER_COMMAND_MIN, joint.range[0]), min(FINGER_COMMAND_MAX, joint.range[1])], "tool_height_m": [0., .15]}
             query = describe(phase, positions, before, history)
             hits = memory.recall(phase, query) if memory is not None else []
             fields = {"commands": {"type": "array", "minItems": 1, "maxItems": 8,
                                    "items": command_schema()},
                       "adopted": {"type": "array", "items": {"type": "string"}}}
-            reply = ask(prompt + json.dumps([positions, phase, before, history, previous_failure])
+            reply = ask(prompt + json.dumps([positions, phase, before, bounds, history, previous_failure])
                         + " Retrieved evidence, including unsuccessful actions: " + json.dumps(hits)
                         + " Return adopted IDs only for cases you used, otherwise [].", fields, model=MODEL)
             adopted = set(reply["adopted"])
@@ -72,7 +74,7 @@ def episode(model, source, target, previous_failure, log, memory):
                             q = solve(env, np.array(pos), np.array(ROTATION))
                             env.execute(TARGET, dict(enumerate(q)))
                             actions.append(["move", pos])
-                        elif cmd["op"] == "fingers" and -.025 <= value <= .005:
+                        elif cmd["op"] == "fingers" and bounds["finger_travel_m"][0] <= value <= bounds["finger_travel_m"][1]:
                             env.execute(GRIP, {0: value})
                             actions.append(["fingers", value])
                         else:
@@ -95,6 +97,8 @@ def episode(model, source, target, previous_failure, log, memory):
                     if outcome["verdict"] == "uncertain":
                         raise Unobserved("Final placement occluded")
                     if not outcome["success"]:
+                        log.write(json.dumps({"placement_check": outcome}) + "\n")
+                        log.flush()
                         raise RuntimeError("Camera and encoder placement check failed")
             except Unobserved:
                 raise
@@ -112,14 +116,15 @@ def episode(model, source, target, previous_failure, log, memory):
         env.close()
 
 
-def train(out, memory_path):
+def train(out, memory_path, *, model=None, prior_review=None):
     from arm_phase_memory import PhaseMemory
     memory = PhaseMemory(memory_path) if memory_path is not None else None
     out.mkdir(parents=True, exist_ok=False)
-    model = scene(Path("outputs/r1-assets")/REV)
+    if model is None:
+        model = scene(Path("outputs/r1-assets")/REV)
     demos = []
     for source, target in TRAIN:
-        failure = None
+        failure = prior_review
         for trial in range(1, 4):
             path = out / f"decisions-{source}-{target}-{trial}.jsonl"
             with path.open("w") as log:
@@ -136,7 +141,7 @@ def train(out, memory_path):
         else:
             return False
     (out/"demonstrations.json").write_text(json.dumps(demos, indent=2))
-    review = None
+    review = prior_review
     for attempt in range(1, 4):
         with episode_cost(out/f"synthesis-{attempt}.cost.json"):
             policy = teach(demos, review)

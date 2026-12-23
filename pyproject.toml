@@ -18,6 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+lwm2m-sim = ["aiocoap==0.4.17"]
 dev = [
   "pytest>=8",
   "pytest-timeout>=2.3",

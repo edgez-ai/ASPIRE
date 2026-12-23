@@ -187,3 +187,50 @@ retraction. Witnessed lift is reported separately. Probability zero skips
 intermediate checks and preserves startup and final observations.
 Joint feedback still operates inside the motor controller. Training validation
 uses probability one.
+
+## 通过 LwM2M 切换到设备端点
+
+网络回放通过 Eclipse Leshan **1.5.0 demo 管理 API** 读资源、执行命令。仿真进程向服务器注册两个独立客户端，共用一个 MuJoCo 世界。以下命令在仓库根目录运行，三个进程分别使用独立终端。Python 环境需要已有 R1 仿真依赖及 `aiocoap==0.4.17`（项目可选依赖 `lwm2m-sim`）。
+
+```powershell
+# 1. 使用 Leshan server demo 1.5.0 的 jar-with-dependencies
+java -jar leshan-server-demo-1.5.0-jar-with-dependencies.jar -lh 127.0.0.1 -slh 127.0.0.1 -wh 127.0.0.1 -m plugins/arm_sim/lwm2m
+
+# 2. 注册仿真客户端
+$env:PYTHONPATH="src"
+python -m cap_harness.task_plugins run r1 simulate-client --server coap://127.0.0.1:5683
+
+# 3. 在另一个进程通过网络运行已有脚本
+$env:PYTHONPATH="src"
+python -m cap_harness.task_plugins run r1 run plugins/arm_sim/samples/sampled-replay-ten/skills.json --source 2 --target 5 --leshan-url http://127.0.0.1:8080 --observation-sample-rate 1
+```
+
+应用资源定义在 [lwm2m](lwm2m/) 中。机械臂和观察设备可分别用 `--arm-endpoint` 和 `--camera-endpoint` 指定。脚本与格位命令保留在 ASPIRE。设备契约如下：
+
+| 端点 / 资源 | 操作 | 数据约定 |
+|---|---|---|
+| arm `/33013/0/0` | Execute | 参数 0–6 为 R1 J1–J7 的绝对位置，弧度，沿标定模型的正方向。 |
+| arm `/33013/0/1` | Execute | 参数 0 为 Dex1 单侧滑轨目标行程，米。 |
+| arm `/33013/0/2` | Read String | JSON，`q` 为七个实测关节角，`finger_positions` 为两个实测滑轨位置。仿真端另提供 `dq` 和 `actuator_tau`。 |
+| arm `/33013/0/3` | Read String | 运动学标定 JSON：`schema=1`、`model_revision` 和 `dimensions`（八段长度 mm、夹爪比例、TCP 偏移 mm）。 |
+| camera `/33001/0/0` | Read Opaque | 当前 JPEG 预览。 |
+| camera `/33001/0/1` | Read String | JSON，`markers_m` 的键 0–2、3–5 分别代表两个板的三个基准点，次序为原点、列方向端点、行方向端点。`cubes_m` 按物体 ID 1–9 排列，未知位置为 null。所有点为标定工作台系下的三维坐标，单位米。 |
+
+真机驱动负责本地限位和动作执行；每次 Execute 在动作结束后返回 Changed，失败返回错误。脚本按此顺序读取新的观测，假定两端点在同一工位、共用标定坐标系，且回放期间由一个控制方操作。真机 RGB-D 或视觉网关需从实际画面生成上述观测值。端点命名、网络注册、资源数据类型、几何标定和动作完成语义都要匹配；可用 `run --dimensions <文件>` 加载本机的 R1 尺寸与 TCP 标定。主机使用该模型计算 IK/FK。首次对接可先读取两个端点的状态和标记资源核对。
+
+自带的仿真客户端采用本机回环 CoAP NoSec，支持注册、续约、注销及上述单资源 Read/Execute。实际部署的设备连接及凭据由目标 LwM2M 服务器配置。网络模式目前覆盖已学脚本的回放；示教和录屏仍使用进程内仿真。
+
+仿真端默认采用插件自带的 `r1_dimensions.json`。以 `simulate-client --dimensions <文件>` 启动时，端点公布实际用于建模的完整标定。网络回放在首个动作前读取该资源。缺少有效标定会终止启动；显式指定 `run --dimensions <文件>` 则使用本地标定覆盖端点发现。
+
+## 每个模拟工位独立适配
+
+`adapt-instance` 接受显式的工位实例 ID。用已有脚本作为候选时，先在该工位执行两组开发任务，再验证另外三组搬运。全部成功后发布该工位自己的脚本版本；候选未通过时进入 Sol 示范、脚本生成和验证流程。首次没有候选时直接训练。训练使用该实例独立的 Chroma 目录。重新适配会保留旧版本，只有新版本通过验证才切换。Sol 训练需要 API 凭据并产生调用费用。
+
+```powershell
+python -m cap_harness.task_plugins run r1 adapt-instance bench-a --candidate plugins/arm_sim/samples/sampled-replay-ten/skills.json
+python -m cap_harness.task_plugins run r1 replay-instance bench-a --source 2 --target 5 --audit-seed 4
+```
+
+可用 `--store` 指定根目录。每个实例保留尺寸快照、开发和验证观测，以及带版本引用的回放记录。可用 `adapt-instance --dimensions FILE` 改变工位尺寸；同一实例再次适配时默认沿用其活动版本的尺寸。相机重装后可显式分配新实例 ID。此入口目前使用本地仿真，实例 ID 由操作者指定。
+
+工位可通过 `adapt-instance --base-offset-mm X Y` 配置底座在工作台坐标系中的水平平移，单位毫米。`--camera-yaw-deg` 单独设置相机组绕工作台中心的视角变化。两者各自保存到实例版本，回放自动加载。既有版本缺少底座配置时使用原始安装位置。此实验使用给定的底座安装标定。

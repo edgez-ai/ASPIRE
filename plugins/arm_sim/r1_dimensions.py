@@ -1,6 +1,7 @@
 """Length calibration for the pinned R1-7A model. XML input remains untouched."""
 import json
 import math
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -37,14 +38,44 @@ def resize_body(xml, body, scale):
     multiply(inertia, "fullinertia", scale**5)
 
 
-def apply_dimensions(xml, path):
-    config = json.loads(path.read_text(encoding="utf-8-sig")) if path else {}
-    unknown = config.keys() - {"segment_lengths_mm", "dex1_scale", "tcp_offset_mm"}
-    if unknown:
-        raise ValueError(f"Unknown dimension fields: {sorted(unknown)}")
-    lengths = config.get("segment_lengths_mm", {})
-    if not isinstance(lengths, dict) or set(lengths) - set(LINKS[:-1]):
-        raise ValueError(f"Expected segment names from {LINKS[:-1]}")
+def validate_dimensions(config):
+    if not isinstance(config, dict) or set(config) != {"segment_lengths_mm", "dex1_scale", "tcp_offset_mm"}:
+        raise ValueError("Expected complete R1 lengths, gripper scale and TCP calibration")
+    lengths = config["segment_lengths_mm"]
+    if not isinstance(lengths, dict) or set(lengths) != set(LINKS[:-1]):
+        raise ValueError("Expected all eight named R1 segment lengths")
+    for name, length in lengths.items():
+        positive(length, name)
+    positive(config["dex1_scale"], "dex1_scale")
+    tcp = config["tcp_offset_mm"]
+    if not isinstance(tcp, list) or len(tcp) != 3 or any(
+        type(v) not in (int, float) or not math.isfinite(v) for v in tcp
+    ):
+        raise ValueError("tcp_offset_mm must be three finite numbers")
+    return config
+
+
+def load_dimensions(path=None):
+    """Expand optional local overrides against the shipped simulator calibration."""
+    config = json.loads(Path(__file__).with_name("r1_dimensions.json").read_text())
+    if path is not None:
+        overrides = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(overrides, dict) or overrides.keys() - config.keys():
+            raise ValueError("Invalid R1 dimension overrides")
+        lengths = overrides.pop("segment_lengths_mm", {})
+        if not isinstance(lengths, dict):
+            raise ValueError("Expected named R1 segment lengths")
+        config["segment_lengths_mm"].update(lengths)
+        if "dex1_scale" in overrides and "tcp_offset_mm" not in overrides:
+            scale = positive(overrides["dex1_scale"], "dex1_scale") / config["dex1_scale"]
+            config["tcp_offset_mm"] = [v * scale for v in config["tcp_offset_mm"]]
+        config.update(overrides)
+    return validate_dimensions(config)
+
+
+def apply_dimensions(xml, dimensions):
+    config = validate_dimensions(dimensions) if isinstance(dimensions, dict) else load_dimensions(dimensions)
+    lengths = config["segment_lengths_mm"]
     for parent, child in zip(LINKS, LINKS[1:]):
         if parent not in lengths:
             continue
@@ -59,11 +90,6 @@ def apply_dimensions(xml, path):
         resize_body(xml, body, scale)
         for joint in body.findall("joint[@type='slide']"):
             multiply(joint, "range", scale)
-    # Omitted TCP follows the resized tool; an explicit value is an absolute calibration.
-    tcp = config.get("tcp_offset_mm", [131 * scale, 0, 0])
-    if not isinstance(tcp, list) or len(tcp) != 3 or any(
-        type(v) not in (int,float) or not math.isfinite(v) for v in tcp
-    ):
-        raise ValueError("tcp_offset_mm must be three finite numbers")
+    tcp = config["tcp_offset_mm"]
     ET.SubElement(palm, "site", name="grasp_tcp", pos=" ".join(str(v/1000) for v in tcp),
                   size=".001", rgba="0 0 0 0")

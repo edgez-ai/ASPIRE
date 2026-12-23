@@ -1,0 +1,34 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<LWM2M>
+  <Object ObjectType="MODefinition">
+    <Name>ASPIRE RGBD Camera</Name>
+    <Description1>ASPIRE RGBD Camera</Description1>
+    <ObjectID>33001</ObjectID>
+    <ObjectURN>urn:oma:lwm2m:x:33001</ObjectURN>
+    <MultipleInstances>Single</MultipleInstances>
+    <Mandatory>Optional</Mandatory>
+    <Resources>
+      <Item ID="0">
+        <Name>Current frame</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>Opaque</Type>
+        <RangeEnumeration />
+        <Units />
+        <Description>Current frame</Description>
+      </Item>
+      <Item ID="1">
+        <Name>Calibrated landmarks</Name>
+        <Operations>R</Operations>
+        <MultipleInstances>Single</MultipleInstances>
+        <Mandatory>Mandatory</Mandatory>
+        <Type>String</Type>
+        <RangeEnumeration />
+        <Units />
+        <Description>Calibrated landmarks</Description>
+      </Item>
+    </Resources>
+    <Description2 />
+  </Object>
+</LWM2M>

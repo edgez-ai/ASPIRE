@@ -16,6 +16,7 @@ from r1_seven import GRIP, REV, TARGET, Simulation, placement_ok, save_video, sc
 from r1_transfer_skill import extract, finger_step, waypoint_step
 
 MODEL = "gpt-6.2-sol"
+FINGER_COMMAND_MIN, FINGER_COMMAND_MAX = -.025, .005
 ROTATION = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]
 TRAIN = [(3, 7), (1, 1)]
 TEST = [(2, 5), (4, 2), (7, 4)]
@@ -44,11 +45,14 @@ def teach(demos, review=None):
                fields, model=MODEL)
 
 
-def execute(model, bundle, source, target, video=None, *, audit_probability=.25, audit_seed=None):
+def execute(model, bundle, source, target, video=None, *, audit_probability=.25, audit_seed=None, devices=None):
     audit = ExecutionAudit(audit_probability, audit_seed)
-    env = Simulation(model)
-    env.recording = video is not None
-    observer = ArmObserver(env)
+    if devices is None:
+        env = Simulation(model)
+        env.recording = video is not None
+        observer = ArmObserver(env)
+    else:
+        env, observer = devices
     peak = None
     try:
         reg = ToolRegistry(shared_public_names={"move_tool", "set_fingers", "pick", "place", "transfer"})
@@ -107,7 +111,7 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
                 value = item["value"]
                 if item["op"] == "move" and 0 < value <= .15:
                     steps.append(waypoint_step({"parameter": "origin", "offset": [0, 0, value]}, ROTATION))
-                elif item["op"] == "fingers" and -.025 <= value <= .005:
+                elif item["op"] == "fingers" and FINGER_COMMAND_MIN <= value <= FINGER_COMMAND_MAX:
                     steps.append(finger_step(value))
                 else:
                     raise ValueError(f"Invalid command: {item}")
@@ -120,7 +124,8 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
             return dict(source=source, target=target, **result, calls=[], error=str(err),
                         frames=0, observation_source="rgbd+encoders", chatgpt_cost={"calls":0,"estimated_usd":0.0})
 
-        cube = observer.read()["cubes_m"][source-1]
+        initial = observer.read()
+        cube = initial["cubes_m"][source-1]
         execution = ProgramExecutor(reg).execute_program(
             f"transfer({positions['pick']!r}, {positions['place']!r})")
         final = observer.read()
@@ -138,6 +143,7 @@ def execute(model, bundle, source, target, video=None, *, audit_probability=.25,
         if video and env.frames:
             save_video(env.frames, video)
         return dict(chatgpt_cost={"calls":0,"estimated_usd":0.0}, source=source, target=target, **result, peak_m=peak, observation_source="rgbd+encoders",
+                    initial_observation=initial, final_observation=final,
                     frames=len(env.frames), calls=[c.tool for c in execution.calls],
                     error=None if execution.ok else execution.error.message)
     finally:
@@ -169,7 +175,43 @@ if __name__ == "__main__":
     run.add_argument("--video", type=Path)
     add_sampling_argument(run, default=.25)
     run.add_argument("--audit-seed", type=int)
+    run.add_argument("--dimensions", type=Path, help="Local R1 kinematic calibration JSON")
+    run.add_argument("--leshan-url", help="Leshan 1.x management server base URL")
+    run.add_argument("--arm-endpoint", default="aspire-sim-arm")
+    run.add_argument("--camera-endpoint", default="aspire-sim-camera")
+    sim = modes.add_parser("simulate-client", help="Register simulated arm and camera with Leshan")
+    sim.add_argument("--dimensions", type=Path)
+    sim.add_argument("--server", default="coap://127.0.0.1:5683")
+    sim.add_argument("--arm-endpoint", default="aspire-sim-arm")
+    sim.add_argument("--camera-endpoint", default="aspire-sim-camera")
+    adapt = modes.add_parser("adapt-instance", help="Validate or train a skill for a simulated installation")
+    replay = modes.add_parser("replay-instance", help="Run the active skill of a simulated installation")
+    for mode in (adapt, replay):
+        mode.add_argument("instance")
+        mode.add_argument("--store", type=Path, default=Path("outputs/instances"))
+    adapt.add_argument("--candidate", type=Path)
+    adapt.add_argument("--dimensions", type=Path)
+    adapt.add_argument("--camera-yaw-deg", type=float)
+    adapt.add_argument("--base-offset-mm", nargs=2, type=float, metavar=("X", "Y"))
+    replay.add_argument("--video", type=Path)
+    replay.add_argument("--source", type=int, required=True, choices=range(1, 10))
+    replay.add_argument("--target", type=int, required=True, choices=range(1, 10))
+    add_sampling_argument(replay, default=.25)
+    replay.add_argument("--audit-seed", type=int)
     args = parser.parse_args()
+    if args.mode in ("adapt-instance", "replay-instance"):
+        import instance_skills
+        if args.mode == "adapt-instance":
+            passed = instance_skills.adapt(args.store, args.instance, args.candidate, args.dimensions, args.camera_yaw_deg, args.base_offset_mm)
+        else:
+            passed = instance_skills.replay(args.store, args.instance, args.source, args.target,
+                                            args.observation_sample_rate, args.audit_seed, args.video)
+        raise SystemExit(0 if passed else 1)
+    if args.mode == "simulate-client":
+        import asyncio
+        from simulated_clients import serve
+        asyncio.run(serve(args.server, args.arm_endpoint, args.camera_endpoint, args.dimensions))
+        raise SystemExit(0)
     if args.mode == "teach":
         from sol_live_learning import train
         passed = train(args.out, None)
@@ -178,9 +220,19 @@ if __name__ == "__main__":
         passed = train(args.out, args.memory)
     else:
         bundle = json.loads(args.skill.read_text())
-        model = scene(Path("outputs/r1-assets")/REV)
+        assets = Path("outputs/r1-assets") / REV
+        devices = None
+        if args.leshan_url:
+            if args.video:
+                parser.error("--video is only available for in-process simulation")
+            from network_arm import RemoteArm, RemoteObserver
+            arm = RemoteArm(assets, args.leshan_url, args.arm_endpoint, args.camera_endpoint, args.dimensions)
+            devices = arm, RemoteObserver(arm)
+            model = arm.model
+        else:
+            model = scene(assets, args.dimensions)
         result = execute(model, bundle, args.source, args.target, args.video,
-                         audit_probability=args.observation_sample_rate, audit_seed=args.audit_seed)
+                         audit_probability=args.observation_sample_rate, audit_seed=args.audit_seed, devices=devices)
         print(json.dumps(result))
         passed = result["success"]
     raise SystemExit(0 if passed else 1)
