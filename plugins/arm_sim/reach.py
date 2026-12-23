@@ -26,7 +26,7 @@ def run(path, replay, seed, budget):
         if replay:
             verify(state, record["initial"])
         else:
-            from direct import ask
+            from cap_harness.model_client import ask
             record = dict(seed=seed, budget=budget, model="gpt-6.2-sol", initial=state, steps=[])
         for i in range(len(record["steps"]) if replay else budget):
             if replay:

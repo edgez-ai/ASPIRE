@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from direct import ask
+from cap_harness.model_client import ask
 from r1_observer import ArmObserver, assessment, transfer_origins
 from cap_harness.episode_cost import episode_cost
 from r1_seven import GRIP, REV, TARGET, Simulation, scene, solve

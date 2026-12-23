@@ -2,17 +2,16 @@
 
 Requires gym-pusht, gymnasium, numpy, opencv-python and OPENAI_API_KEY.
 With this checkout's src directory on PYTHONPATH:
-    python examples/pusht/direct.py --seed 10000001
+    python plugins/pusht/direct.py --seed 10000001
 """
 import argparse
-from cap_harness.episode_cost import record, episode_cost
+from cap_harness.episode_cost import episode_cost
 from functools import wraps
-import base64
+from cap_harness.model_client import DEFAULT_MODEL, ask, default_effort, reasoning_effort
 import json
 import os
 from datetime import datetime
 from pathlib import Path
-from urllib.request import Request, urlopen
 
 import cv2
 from pusht_resources import pusht_environment
@@ -24,43 +23,8 @@ from cap_harness.runtime import ProgramExecutor
 from lesson_library import FAMILIES, catalog, candidates
 
 
-DEFAULT_MODEL = "gpt-6.2-sol"
-
-
-def default_effort(model):
-    return "medium" if model == "gpt-6.2-sol" else "none"
-
-
-def reasoning_effort(model):
-    return os.environ.get("PUSHT_REASONING_EFFORT") or default_effort(model)
-
-
-def ask(prompt, fields, image=None, *, model=DEFAULT_MODEL, output_budget=None):
-    content = [{"type": "input_text", "text": prompt}]
-    if image is not None:
-        data = base64.b64encode(image).decode()
-        content.append({"type": "input_image", "image_url": "data:image/png;base64," + data})
-    schema = dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
-    effort = reasoning_effort(model)
-    payload = dict(model=model, store=False, reasoning={"effort": effort},
-                   input=[dict(role="user", content=content)], max_output_tokens=output_budget or {"none": 320, "low": 2048, "medium": 4096}[effort],
-                   text={"format":dict(type="json_schema", name="pusht", strict=True, schema=schema)})
-    request = Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
-                      headers={"Content-Type":"application/json","Authorization":"Bearer " + os.environ["OPENAI_API_KEY"]})
-    try:
-        with urlopen(request, timeout=120) as response:
-            result = json.load(response)
-    except Exception:
-        record(model)
-        raise
-    record(model, result)
-    if result.get("reasoning", {}).get("effort") != effort and os.getenv("PUSHT_REASONING_EFFORT"):
-        raise RuntimeError(f"API did not confirm requested reasoning effort {effort!r}")
-    if result["status"] != "completed":
-        raise RuntimeError(f"Incomplete OpenAI response: {result.get('incomplete_details')}")
-    raw = "".join(p["text"] for item in result["output"] if item["type"]=="message"
-                  for p in item["content"] if p["type"]=="output_text")
-    return json.loads(raw)
+if os.getenv("PUSHT_REASONING_EFFORT"):
+    os.environ.setdefault("ASPIRE_REASONING_EFFORT", os.environ["PUSHT_REASONING_EFFORT"])
 
 
 def bounded_target(prompt, frame, space, step, out, *, model=DEFAULT_MODEL, offered=()):
@@ -311,7 +275,7 @@ if __name__ == "__main__":
     parser.add_argument("--geometry", action="store_true")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--review-model", help="episode reviewer (defaults to the action model)")
-    parser.add_argument("--memory", type=Path, help="persistent Chroma experience directory")
+    parser.add_argument("--memory", type=Path, default=os.getenv("ASPIRE_MEMORY_DIR"), help="persistent Chroma experience directory")
     parser.add_argument("--min-weight", type=float, default=.25)
     parser.add_argument("--memory-mode", choices=["geometry", "structured"], default="structured")
     parser.add_argument("--max-distance", type=float)

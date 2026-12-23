@@ -10,6 +10,19 @@ ASPIRE is a new type of continual learning: "training" is skill refinement inste
 
 “Distributed training” is a panel of agents each practicing a different skill instead of sharded minibatches.
 
+## 场景插件
+
+在安装了对应仿真依赖的 Python 环境中，从仓库根目录运行：
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m cap_harness.task_plugins list
+python -m cap_harness.task_plugins run pusht --help
+python -m cap_harness.task_plugins run r1 run plugins/arm_sim/samples/sampled-replay-ten/skills.json --source 2 --target 5 --audit-seed 4
+```
+
+插件目录包含全部场景代码、入口和专属测试。添加插件时，在 `plugins/<目录>/aspire-plugin.json` 声明 `{"api_version": 1, "id": "my-device", "entry": "main.py"}`，并将入口脚本放在同一目录。安装了宿主后，也可用 `ASPIRE_PLUGIN_PATH` 或 `--plugin-dir` 指向外部插件的父目录。插件通过 `StructuredMemory.for_plugin("observed_v1")` 打开自己的 Chroma 集合；`--memory-dir` 指定共享存储路径。插件 ID 和状态描述版本共同确定集合，成功、失败与权重在集合内筛选。
+
 ## News
 
 - **[2026-10] ASPIRE v1.0 is out!** ASPIRE can now solve a Rubik's Cube, and it achieves 99% success on 80 LIBERO-Pro Goal / Object / Spatial / Long tasks and selected Robosuite, BEHAVIOR-1K tasks.
@@ -103,7 +116,7 @@ flowchart TD
 
 动作和观测的字段由设备绑定定义。评价器把任务指标映射成统一反馈，记录来源、评价范围、步号、判定、成功与终止状态，以及可选评分。PushT 使用覆盖率和覆盖率变化；其他任务可以提供自己的指标。回放脚本从记录的初态启动，逐步核对实测状态和覆盖率，全程无需模型调用。
 
-[通用接口与反馈结构](examples/pusht/resource_environment.py) · [PushT 资源绑定与评价器](examples/pusht/pusht_resources.py) · [回放实现](examples/pusht/replay_runtime.py)
+[通用接口与反馈结构](src/cap_harness/resource_environment.py) · [PushT 资源绑定与评价器](plugins/pusht/pusht_resources.py) · [回放实现](plugins/pusht/replay_runtime.py)
 
 ## Quick Start
 

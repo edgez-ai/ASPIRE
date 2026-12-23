@@ -30,32 +30,14 @@ def test_missing_values_are_distinct_from_observed_zero():
     with pytest.raises(ValueError):
         state_vector([float("nan")])
 
-def test_gripper_closure_and_lift_are_distinct(tmp_path, monkeypatch):
-    from pathlib import Path
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"examples/arm_sim"))
-    from arm_phase_memory import PhaseMemory, describe
-
-    arm = PhaseMemory(tmp_path)
-    positions = {"pick": [0., 0., 0.]}
-    state = {"tool_xyz": [0., 0., .1], "object_xyz": [0., 0., .07],
-             "finger_positions": [-.01, -.01]}
-    lifted = describe("pick", positions, state)
-    arm.review("pick", lifted, [{"command": "lift", "after": state}], True, "lift measured", [], "a")
-    closed_only = describe("pick", positions, dict(state, object_xyz=[0., 0., .012]))
-    assert arm.recall("pick", lifted)
-    assert not arm.recall("pick", closed_only)
-
-
-def test_push_orientation_wraps_and_opposite_sides_do_not_match(tmp_path, monkeypatch):
-    import math
-    from pathlib import Path
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"examples/pusht"))
-    from pusht_structured_memory import describe
-
-    phase, original = describe([10, 0, 0, 0, 0], 10, [], 10)
-    same, rotated = describe([10, 0, 0, 0, 2*math.pi], 10, [], 10)
-    opposite, other = describe([-10, 0, 0, 0, 0], 10, [], 10)
-    memory = StructuredMemory(tmp_path, "push_test")
-    memory.remember("case", phase, original, {"action": [1, 2]}, True, "old")
-    assert memory.recall(same, rotated)[0]["distance"] < 1e-5
-    assert not memory.recall(opposite, other)
+def test_host_plugin_memory_isolation(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASPIRE_MEMORY_DIR", str(tmp_path))
+    monkeypatch.setenv("ASPIRE_PLUGIN_ID", "device-one")
+    first = StructuredMemory.for_plugin()
+    first.remember("case", "stage", [0.1], {"action": 2}, True, "episode")
+    monkeypatch.setenv("ASPIRE_PLUGIN_ID", "device-two")
+    second = StructuredMemory.for_plugin()
+    assert first.collection.name != second.collection.name
+    assert not second.recall("stage", [0.1])
+    monkeypatch.setenv("ASPIRE_PLUGIN_ID", "device-one")
+    assert StructuredMemory.for_plugin().recall("stage", [0.1])[0]["id"] == "case"

@@ -2,6 +2,13 @@
 import random
 
 
+def add_sampling_argument(parser, *, default):
+    """Expose the same per-action observation probability across replay CLIs."""
+    parser.add_argument("--observation-sample-rate", "--audit-probability",
+                        dest="observation_sample_rate", type=float, default=default,
+                        help="Probability of checking an intermediate action (0 to 1).")
+
+
 class ExecutionAudit:
     def __init__(self, probability, seed=None):
         if not 0 <= probability <= 1:

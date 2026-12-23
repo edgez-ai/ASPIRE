@@ -135,6 +135,7 @@ providers = [
   "uvicorn>=0.34",
 ]
 [project.scripts]
+aspire-task = "cap_harness.task_plugins:main"
 cap-harness = "cap_harness.cli:main"
 cap-harness-agent = "cap_harness.agent.server:main"
 yam-servers = "cap_harness.yam_real.server.launch:main"
@@ -192,7 +193,7 @@ pointnet2 = ["torch"]
 exclude = ["third_party/**"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "plugins"]
 
 [tool.ruff]
 # scene_snapshot.py is a generated-program template: like examples/, it uses

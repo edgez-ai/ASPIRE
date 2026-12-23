@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import cv2
 
-from direct import ask
+from cap_harness.model_client import ask
 from grid_transfer import center, transfer
 from table_arm import TableArm, RESET, VIEW, FRAME
 from table_observer import DeviceSession, TableObserver

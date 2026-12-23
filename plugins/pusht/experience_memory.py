@@ -1,7 +1,7 @@
 """Persistent Chroma vector memory for gym-pusht/PushT-v0 at the standard goal.
 
 Install the optional dependency in the PushT environment: pip install chromadb==1.5.9
-Build: python examples/pusht/experience_memory.py DB CAMPAIGN [CAMPAIGN ...]
+Build: python plugins/pusht/experience_memory.py DB CAMPAIGN [CAMPAIGN ...]
 Run: add --memory DB to direct.py or paired.py --geometry-only.
 Queries use only information available
 before the action; the following three commands and outcomes are evidence.

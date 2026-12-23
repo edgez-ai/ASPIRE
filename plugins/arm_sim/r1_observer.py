@@ -101,7 +101,7 @@ class ArmObserver:
         self.camera.close()
 
 
-def assessment(obs, source, target, peak):
+def assessment(obs, source, target, peak, *, require_lift=True):
     grids = obs["grids"]
     if set(grids) == {"source","target"}:
         expected = [list(grids["target"][target-1] if i == source else grids["source"][i-1])
@@ -111,8 +111,8 @@ def assessment(obs, source, target, peak):
     else:
         expected = [None]*9
     cubes = obs["cubes_m"]
-    uncertain = expected[0] is None or peak is None or any(p is None for p in cubes)
-    success = (not uncertain and peak > .055 and min(obs["finger_positions"]) > -.002
+    uncertain = expected[0] is None or any(p is None for p in cubes) or (require_lift and peak is None)
+    success = (not uncertain and (not require_lift or peak > .055) and min(obs["finger_positions"]) > -.002
                and obs["tool_xyz"][2] > .055 and all(np.linalg.norm(np.subtract(p,q)) <= .008
                                                        for p,q in zip(cubes,expected)))
     return dict(success=bool(success), verdict="uncertain" if uncertain else "positive" if success else "negative",

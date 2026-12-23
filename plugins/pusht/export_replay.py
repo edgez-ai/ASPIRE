@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from pprint import pformat
 
-from cap_harness import resource_environment
+from cap_harness import execution_audit, resource_environment
 from replay_runtime import replay
 
 
@@ -26,8 +26,10 @@ def export_replay(folder, report, rows):
     adapter = (modules / "pusht_resources.py").read_text(encoding="utf-8-sig")
     adapter = adapter.replace("from cap_harness.resource_environment import Binding, Feedback, Resource, ResourceEnvironment", contract)
     runtime = runtime.replace("from pusht_resources import pusht_environment", adapter)
+    runtime = runtime.replace("from cap_harness.execution_audit import ExecutionAudit, add_sampling_argument",
+                              Path(execution_audit.__file__).read_text(encoding="utf-8-sig"))
     source = runtime + "\n\nRECORD = " + pformat(record, sort_dicts=False)
-    source += '\n\nif __name__ == "__main__":\n    print(json.dumps(replay(RECORD)))\n'
+    source += '\n\nif __name__ == "__main__":\n    import argparse\n    parser = argparse.ArgumentParser()\n    add_sampling_argument(parser, default=1.)\n    parser.add_argument("--audit-seed", type=int)\n    args = parser.parse_args()\n    print(json.dumps(replay(RECORD, observation_sample_rate=args.observation_sample_rate, audit_seed=args.audit_seed)))\n'
     path = folder / "replay.py"
     path.write_text(source, encoding="utf-8")
     return result

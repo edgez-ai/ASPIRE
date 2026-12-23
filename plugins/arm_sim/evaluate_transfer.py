@@ -27,7 +27,7 @@ def sensor_check(row):
 
 
 def model_check(row):
-    from direct import ask
+    from cap_harness.model_client import ask
     from sol_transfer_training import MODEL
     prompt = ("Independently assess the recorded transfer. All coordinates are metres. "
               "Require peak cube height > .055, both finger positions > -.002, "

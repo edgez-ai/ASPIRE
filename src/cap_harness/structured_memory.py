@@ -1,6 +1,7 @@
 """Task-scoped retrieval over normalized, adapter-defined state coordinates."""
 from pathlib import Path
 import math
+import os
 import json
 
 import chromadb
@@ -30,9 +31,19 @@ class StructuredMemory:
         self.max_distance = max_distance
         self.path = Path(path)
         self.client = chromadb.PersistentClient(path=str(path))
+        plugin_id = os.getenv("ASPIRE_PLUGIN_ID")
+        if plugin_id and not domain.startswith(plugin_id + "_"):
+            domain = f"{plugin_id}_{domain}"
         self.collection = self.client.get_or_create_collection(
             f"{domain}_structured_v1", embedding_function=None,
             configuration={"hnsw": {"space": "l2"}})
+
+    @classmethod
+    def for_plugin(cls, domain="experience", **options):
+        """Open this plugin's versioned collection in the host-selected database."""
+        if not os.getenv("ASPIRE_PLUGIN_ID"):
+            raise RuntimeError("Run via the ASPIRE task plugin host")
+        return cls(os.environ["ASPIRE_MEMORY_DIR"], domain, **options)
 
     def recall(self, phase, features, *, exclude_episode=None):
         vector = state_vector(features)

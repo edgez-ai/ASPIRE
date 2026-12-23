@@ -9,9 +9,9 @@ The application maps each grid's slots 1�9 left to right, top to bottom. Its pla
 From the repository root in PowerShell, with the existing PushT Python dependencies and MuJoCo installed:
 
 ```powershell
-$env:PYTHONPATH = 'src;examples/pusht'
-python examples/arm_sim/grid_transfer.py transfer --source 3 --target 7 --record outputs/arm_sim/grid-3-7.json
-python examples/arm_sim/grid_transfer.py replay outputs/arm_sim/grid-3-7.json
+$env:PYTHONPATH = 'src'
+python plugins/arm_sim/grid_transfer.py transfer --source 3 --target 7 --record outputs/arm_sim/grid-3-7.json
+python plugins/arm_sim/grid_transfer.py replay outputs/arm_sim/grid-3-7.json
 ```
 
 ## Planar reach demonstration
@@ -19,8 +19,8 @@ python examples/arm_sim/grid_transfer.py replay outputs/arm_sim/grid-3-7.json
 The separate two-link arm accepts table-frame XY waypoints. Sol chooses waypoints from metric state. The device adapter handles inverse kinematics and position control. Reaching requires a tip error of at most 2 mm and a joint-speed norm of at most 0.02 rad/s.
 
 ```powershell
-python examples/arm_sim/reach.py record outputs/arm_sim/reach-7.json --seed 7
-python examples/arm_sim/reach.py replay outputs/arm_sim/reach-7.json
+python plugins/arm_sim/reach.py record outputs/arm_sim/reach-7.json --seed 7
+python plugins/arm_sim/reach.py replay outputs/arm_sim/reach-7.json
 ```
 
 Recording a reach demonstration requires the configured Sol API key. Both replay commands run offline.
@@ -34,13 +34,13 @@ view estimates the source position again. Compare the same three slot pairs acro
 The saved trace contains the estimated objects, low-level commands and measured feedback.
 
 ```powershell
-python examples/arm_sim/view_study.py outputs/arm_sim/view-study
-python examples/arm_sim/view_study.py outputs/arm_sim/repeat --advice outputs/arm_sim/view-study/advice.json
+python plugins/arm_sim/view_study.py outputs/arm_sim/view-study
+python plugins/arm_sim/view_study.py outputs/arm_sim/repeat --advice outputs/arm_sim/view-study/advice.json
 ```
 
 ## Closed-loop visual policy
 
-Run `python examples/arm_sim/visual_policy.py outputs/arm_sim/policy-run` with the same
+Run `python plugins/arm_sim/visual_policy.py outputs/arm_sim/policy-run` with the same
 Python path. A CPU nearest-neighbour policy fits nine front-view teacher demonstrations
 (81 decisions). Demonstrations come from the grid task sequencer. At test time it uses
 calibrated RGB-D colour observations, the requested cube and destination slot, a known
@@ -69,8 +69,8 @@ observer endpoint renders an RGB frame. This is a simulation-only joint-position
 interface. No serial bus, hardware calibration or real motor SDK commands are used.
 
 ```powershell
-$env:PYTHONPATH = 'src;examples/pusht'
-python examples/arm_sim/r1_seven.py --source 3 --target 7 --video outputs/arm_sim/r1-seven-source3-target7.mp4
+$env:PYTHONPATH = 'src'
+python plugins/arm_sim/r1_seven.py --source 3 --target 7 --video outputs/arm_sim/r1-seven-source3-target7.mp4
 ```
 
 The example uses a scripted IK demonstrator with a known grid layout. The application
@@ -103,7 +103,7 @@ been trained on this reference arm.
 ```
 
 ```powershell
-python examples/arm_sim/r1_seven.py --dimensions my_arm.json --source 3 --target 7
+python plugins/arm_sim/r1_seven.py --dimensions my_arm.json --source 3 --target 7
 ```
 
 调整单段长度会等比例缩放该段的网格（含碰撞几何）、质心和下一个安装点；
@@ -115,16 +115,16 @@ python examples/arm_sim/r1_seven.py --dimensions my_arm.json --source 3 --target
 [Preview the trained policy](samples/r1-seven-3-to-7/r1-seven-trained.mp4) · [Evaluation results](samples/r1-seven-3-to-7/results.json) · [Saved policy](samples/r1-seven-3-to-7/policy.npz)
 
 To reproduce the run with the default dimension profile, execute
-`python examples/arm_sim/r1_imitation.py outputs/arm_sim/r1-training-new` from the repository root with the Python path above. The destination must be new.
+`python plugins/arm_sim/r1_imitation.py outputs/arm_sim/r1-training-new` from the repository root with the Python path above. The destination must be new.
 
 ### 从七轴示范提取参数化搬运脚本
 
 `pick_place(env, skill, pick_position, place_position)` 使用工作台坐标系的两个三维支撑面位置（米）。示范中的工具姿态、相对偏移和夹爪动作写入 JSON，执行时通过 IK 重算七轴目标。当前示范覆盖水平台面和相同方块，工具朝向沿用示范。CLI 会检查抬起、释放、撤离以及九个方块的最终位置。
 
 ```powershell
-$env:PYTHONPATH = 'src;examples/pusht'
-python examples/arm_sim/r1_transfer_skill.py teach outputs/arm_sim/parameter-skill/skill.json
-python examples/arm_sim/r1_transfer_skill.py run outputs/arm_sim/parameter-skill/skill.json --source 3 --target 7
+$env:PYTHONPATH = 'src'
+python plugins/arm_sim/r1_transfer_skill.py teach outputs/arm_sim/parameter-skill/skill.json
+python plugins/arm_sim/r1_transfer_skill.py run outputs/arm_sim/parameter-skill/skill.json --source 3 --target 7
 ```
 
 The v2 skill file stores an ordered list of capability calls. Arguments can be a
@@ -136,8 +136,8 @@ Existing v1 transfer JSON files can still be passed to the same run command.
 
 ### Learn a replayable script during Sol-guided simulation
 
-From the repository root with `src;examples/pusht` on PYTHONPATH, run
-`python examples/arm_sim/sol_transfer_training.py learn-live outputs/arm_sim/live-training`
+From the repository root with `src` on PYTHONPATH, run
+`python plugins/arm_sim/sol_transfer_training.py learn-live outputs/arm_sim/live-training`
 with a new output directory. Sol plans each pick and place phase from numeric
 simulator observations. The runner records the actual command and before/after
 state. It retries failed demonstrations with their execution history. Only
@@ -147,12 +147,12 @@ three separate transfers; only a passing candidate is exported as `skills.json`.
 Replay with `sol_transfer_training.py run <skills.json> --source 2 --target 5`.
 The example supplies the phase names, geometry and gripper calibration.
 
-For a paired memory experiment, run `examples/arm_sim/measure_training.py OUT` in
+For a paired memory experiment, run `plugins/arm_sim/measure_training.py OUT` in
 separate processes with and without `--memory DB`. Use a copy of the training
 collection for the memory condition. Both use the same train and test grid
 pairs. The runner counts actual response and embedding requests separately in
 `requests.json`. To review either condition, run
-`python examples/arm_sim/evaluate_transfer.py OUT/results.json --methods script sensor model --out OUT/evaluations.json`.
+`python plugins/arm_sim/evaluate_transfer.py OUT/results.json --methods script sensor model --out OUT/evaluations.json`.
 Script checks use simulation ground truth. Sensor checks use only finger and
 tool readings and can abstain. The optional Sol reviewer receives measurements
 without the script verdict and runs after training; its calls are additional.
@@ -182,8 +182,8 @@ check compares the predicted cube and tool positions against fresh observations
 (20 mm intermediate tolerance). A confirmed deviation stops the remaining
 commands. Occlusion and contact-limited jaw travel may give uncertain evidence.
 The final placement check always runs with its original 8 mm tolerance.
-The report separates placement verification from a witnessed lift. Without
-a witnessed lift the full transfer may remain uncertain even when placement
-is confirmed. Probability zero disables all intermediate task observations.
+Replay success requires observed placement of all cubes, gripper release and tool
+retraction. Witnessed lift is reported separately. Probability zero skips
+intermediate checks and preserves startup and final observations.
 Joint feedback still operates inside the motor controller. Training validation
 uses probability one.
